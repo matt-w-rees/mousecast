@@ -383,6 +383,16 @@ tar_plan(
   # Diagnostic-only: within-paddock name/crop consistency checks.
   paddock_conflicts = flag_paddock_conflicts(surveys_all),
 
+  # Track the DAS Grain Intel folder (satellite crop type and harvest dates per paddock) so a new delivery re-runs the checks below.
+  tar_file(das_grain_files, list.files("raw_data/predictor_variables/das_grain_data", pattern = "\\.gpkg$", full.names = TRUE, recursive = TRUE), cue = tar_cue(mode = "always")),
+
+  # DAS attributes for each surveyed ePaddock, where the DAS polygon closely matches it -- see r/a_load_das_paddock_attributes.R.
+  das_paddock_attributes = load_das_paddock_attributes(das_grain_files, paddocks_sf, surveys_all),
+
+  # Diagnostic-only: field crop and crop stage checked against DAS crop type and harvest dates, own in-crop records and crop_stage_anomalies -- see r/a_flag_das_crop_conflicts.R.
+  # Also writes three review CSVs (paddock location, crop type, crop stage) to derived_data/data_checks/ -- see its README (git-ignored: DAS data is confidential).
+  das_crop_conflicts = flag_das_crop_conflicts(surveys_all, das_paddock_attributes, crop_stage_anomalies),
+
   
   # 8) Shiny app for data exploration  ----------------------------------------------------------------------------------------------------------------------
   # to load shiny app in local browser run: shiny::runApp("shiny/raw_data_explorer")

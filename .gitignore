@@ -34,6 +34,9 @@ quarto_reports/*.html
 derived_data/predictor_variables/
 derived_data/model_fits/
 derived_data/data_vis/
+# DAS Grain Intel-derived checks (licensed private and confidential)
+derived_data/data_checks/*
+!derived_data/data_checks/README.md
 raw_data/
 tmp/
 r_not_in_use/
