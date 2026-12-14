@@ -1,6 +1,9 @@
 # return paddocks within buffer_m of survey sites
 # return as sf multipolygon file
 # use epaddock data set, append with missing paddocks drawn by hand in QGIS
+# and, if given, the frozen DAS gap-fill paddocks (ePaddock gaps in the Mallee,
+# already clipped clear of ePaddock and hand-drawn paddocks, each carrying its
+# own paddock_id from 8000001 -- see r/a_build_das_gapfill_paddocks.R)
 #
 # buffer_m only controls which ePaddock polygons get LOADED as candidates,
 # not which one a survey ultimately matches (that's match_surveys_to_paddocks()'s
@@ -15,6 +18,7 @@
 load_paddocks <- function(
     data_filtered,
     custom_paddocks_path = paddocks_by_hand,
+    gapfill_paddocks_path = NULL,
     epaddocks_shp        = "raw_data/predictor_variables/epaddocks/data/DAP/ePaddocks_v3_Australia.shp",
     buffer_m             = 300) {
   
@@ -89,6 +93,30 @@ load_paddocks <- function(
   }
   
   
+  # Append DAS gap-fill paddocks near the surveys, if provided. Only those within
+  # the same buffer as the ePaddocks are read (there are thousands). Each keeps the
+  # paddock_id stored in the file, so ids don't depend on row order.
+  if (!is.null(gapfill_paddocks_path)) {
+    gapfill <- sf::read_sf(gapfill_paddocks_path, wkt_filter = filter_wkt) |>
+      sf::st_transform(crs = 4326) |>
+      dplyr::select(paddock_id)
+    sf::st_agr(gapfill) <- "constant"
+    gapfill <- sf::st_cast(gapfill, "POLYGON")
+    # A few were split by clipping against the ePaddocks, leaving slivers under
+    # 0.3 ha beside the real paddock; keep only each id's largest part, so every
+    # paddock_id stays one row (downstream joins on paddock_id expect that).
+    gapfill <- gapfill |>
+      dplyr::mutate(part_area = as.numeric(sf::st_area(gapfill))) |>
+      dplyr::slice_max(part_area, n = 1, with_ties = FALSE, by = paddock_id) |>
+      dplyr::select(-part_area)
+    # Same geometry column name as the ePaddocks, so the layers bind.
+    sf::st_geometry(gapfill) <- attr(paddocks, "sf_column")
+    paddocks <- dplyr::bind_rows(paddocks, gapfill)
+    message("Appended ", dplyr::n_distinct(gapfill$paddock_id), " DAS gap-fill paddock(s) from ",
+            basename(gapfill_paddocks_path))
+  }
+
+
   # return 
   return(paddocks)
 }

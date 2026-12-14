@@ -123,7 +123,7 @@ tar_load(
     gpp_viirs_nongf_paddock_mean, gpp_corrected_paddock_mean,
     gpp_viirs_frozen_blocks, gpp_viirs_recent_blocks, gpp_files_viirs_recent_block,
     gpp_files_viirs_frozen_block, aus_shp,
-    gpp_focal_raster, paddocks_sf_with_soil_type
+    gpp_focal_raster, gpp_demo_paddocks
   ),
   store = store_path
 )
@@ -268,7 +268,8 @@ ggplot() +
   geom_rect(data = splice_segments, aes(xmin = start_year, xmax = end_year + 1, ymin = 1.7, ymax = 2.5, fill = source)) +
   geom_segment(data = correction_segments, aes(x = start_year, xend = end_year, y = row_y, yend = row_y), colour = "black", linewidth = 1) +
   geom_text(data = correction_segments, aes(x = label_x, y = row_y + 0.12, label = correction, hjust = hjust), vjust = 0, size = 3) +
-  scale_fill_brewer(palette = "Set2", name = NULL) +
+  ## legend on two rows, so the four source names fit the figure's width
+  scale_fill_brewer(palette = "Set2", name = NULL, guide = guide_legend(nrow = 2)) +
   scale_x_continuous(breaks = seq(1982, record_end_year, by = 4), expand = expansion(mult = 0.01)) +
   scale_y_continuous(breaks = c(mean(row_y), 2.1), labels = c("Bias correction\ncomputed from", "Record spliced\nfrom"), limits = c(0.4, 2.7)) +
   labs(x = NULL, y = NULL) +
@@ -1066,17 +1067,10 @@ The one exception to "coarse, landscape-scale" (see Overview above): I build a n
 #| fig-asp: 0.85
 
 # Three long-term live-trap paddocks, one per AE zone for geographic spread: the longest-running
-# still-active trap paddock in each of the three zones with the longest trap history. Named
-# directly rather than chosen from the survey data, so this GPP report depends only
-# on GPP targets and isn't re-rendered by unrelated survey-data or cleaning changes.
-demo_paddock_ids <- c(2288853, 4056644, 1231334)
-
-demo_paddocks <- paddocks_sf_with_soil_type |>
-  sf::st_drop_geometry() |>
-  dplyr::filter(paddock_id %in% demo_paddock_ids) |>
-  dplyr::transmute(paddock_id, longitude = longitude_paddock, latitude = latitude_paddock, ae_zone, state) |>
-  # Keep the order above (longest trap history first) for the facets.
-  dplyr::arrange(match(paddock_id, demo_paddock_ids)) |>
+# still-active trap paddock in each of the three zones with the longest trap history, in that order.
+# From their own small target, so this report isn't re-rendered by unrelated survey-data or
+# paddock changes.
+demo_paddocks <- gpp_demo_paddocks |>
   dplyr::mutate(paddock_label = sprintf("Paddock %s (%s, %s)", paddock_id, ae_zone, state))
 
 # raster_mean_series() always collapses multiple points into one shared mean (its usual national-
@@ -1112,9 +1106,11 @@ ggplot(gpp_series, aes(date, value, colour = source)) +
   # xi. Fine-scale, focal-smoothed GPP -- rapid assessment detection covariate ------------------------------------------------------------------------------
   # Native-resolution (not the shared 0.1 degree grid), locally-smoothed GPP for burrow_count's own detection formula.
   # Built for every state with a paddock -- chewcard_count_exploration.qmd (Section D) and the plague HMM both need it wherever there's data.
-  tar_terra_rast(gpp_focal_raster, build_gpp_focal_raster(monthly_gpp_rast, paddocks_sf_with_soil_type), gdal = covariate_gdal_options),
-  # Coverage check, kept as its own target (not bundled into the build above).
-  gpp_focal_coverage_check = warn_gpp_focal_coverage_gaps(gpp_focal_raster, paddocks_sf_with_soil_type),
+  # Bounding box of every paddock, as its own target so the rasters below only rebuild when the extent changes, not whenever a paddock is added.
+  paddocks_bbox = sf::st_bbox(paddocks_sf_with_soil_type),
+  tar_terra_rast(gpp_focal_raster, build_gpp_focal_raster(monthly_gpp_rast, paddocks_bbox), gdal = covariate_gdal_options),
+  # Flag paddocks with no fine-scale GPP in any season (run after covariates are attached, section 6).
+  gpp_focal_coverage_check = warn_gpp_focal_coverage_gaps(paddock_season_covs),
 
 ```
 

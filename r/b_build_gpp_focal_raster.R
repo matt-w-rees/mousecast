@@ -11,12 +11,13 @@
 # smaller, in-memory-sized crop -- confirmed live). Season-end months only (Feb/May/Aug/Nov), a raw
 # single-month snapshot with no rolling-average calculation needing every other month. A pure raster
 # build with no validation side effect -- see warn_gpp_focal_coverage_gaps()
-# (r/b_warn_gpp_focal_coverage_gaps.R), called separately right after this target, for the coverage
+# (r/b_warn_gpp_focal_coverage_gaps.R), called separately once covariates are attached, for the coverage
 # check that flags paddocks with no valid data to recover.
 #
 # Arguments:
 #   monthly_gpp_rast   native-resolution monthly GPP stack (_targets.R section 2.vi), "<month>_<year>" layer names
-#   paddocks_sf         sf paddock table (paddocks_sf_with_soil_type) -- every paddock, whichever state
+#   paddocks_bbox       bounding box (sf::st_bbox()) of every paddock, whichever state -- the box alone, not
+#                       the paddock table, so adding a paddock inside it doesn't invalidate the raster
 #   window              focal window side length in cells, passed through to compute_focal_raster()
 #                       (default 3 -- a 3x3-cell neighbourhood, ~1.4 x 1.4km at this raster's own
 #                       ~463m native resolution -- smooths pixel noise while staying local to one
@@ -24,11 +25,11 @@
 #
 # Returns a SpatRaster, one layer per season-end month, native resolution, focal-smoothed.
 
-build_gpp_focal_raster <- function(monthly_gpp_rast, paddocks_sf, window = 3) {
+build_gpp_focal_raster <- function(monthly_gpp_rast, paddocks_bbox, window = 3) {
   # Keep only the four season-end calendar months (Feb/May/Aug/Nov).
   season_end_layers <- names(monthly_gpp_rast)[as.integer(sub("_.*", "", names(monthly_gpp_rast))) %in% c(2, 5, 8, 11)]
-  # Bounding box of every paddock, with a small buffer.
-  crop_extent <- terra::ext(sf::st_bbox(paddocks_sf)) + 0.1
+  # The paddocks' bounding box, with a small buffer.
+  crop_extent <- terra::ext(paddocks_bbox) + 0.1
   # Crop to that footprint first (cheap on a disk-backed raster), then focal-smooth at native resolution.
   compute_focal_raster(terra::crop(monthly_gpp_rast[[season_end_layers]], crop_extent), window = window)
 }

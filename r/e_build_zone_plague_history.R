@@ -9,7 +9,7 @@
 #   - its Australian state(s) recorded a plague that year (yearly_plague_occurrence, a state-year record
 #     covering 1900 onwards; a zone spanning two states counts a plague in either), or
 #   - at least `min_mapped_share` of its paddocks with a map anchor that season were mapped as plague
-#     (plague_state_anchors' plague_state = 2; the maps start in 2013).
+#     (plague_state_anchors' plague_state = 2, which only severe extents give; the maps start in 2013).
 # Seasons with neither a record nor a map anchor carry the zone's last known status forward, so an
 # unmapped season (e.g. every summer, whose maps are dropped) doesn't break a plague into two.
 #
@@ -70,6 +70,8 @@ build_zone_plague_history <- function(plague_state_anchors, yearly_plague_occurr
     dplyr::distinct(ae_zone, year_adj, recorded)
 
   # Map anchors: share of each zone-season's map-anchored paddocks mapped as plague.
+  # Plague anchors come from severe extents only (r/c_anchor_plague_state.R decision (8)), so a zone
+  # with only a moderate extent mapped doesn't count as in plague, or as post-plague afterwards.
   zone_mapped <- anchors |>
     dplyr::filter(!is.na(plague_state)) |>
     dplyr::group_by(ae_zone = as.character(ae_zone), year_adj, season = as.character(season)) |>

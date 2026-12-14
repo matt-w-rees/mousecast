@@ -167,12 +167,16 @@ tar_plan(
   ## data entered as CSV files; monitoring project data in-between retiring access database and starting ODK; NSW DPIRD owned live-trap data
   
   ## a) Rapid Assessment data entered in-between retiring access database and starting ODK
-  data_csv_rapid = read_csv("raw_data/survey_data/csv_data_entry/raw_data_csv_rapid_2026.csv", show_col_types = FALSE, name_repair = "minimal", col_types = cols(survey_date = col_date(format = "%d/%m/%Y"))) |> 
+  # track single file for changes
+  tar_file(data_csv_rapid_file, "raw_data/survey_data/csv_data_entry/raw_data_csv_rapid_2026.csv"),
+  data_csv_rapid = read_csv(data_csv_rapid_file, show_col_types = FALSE, name_repair = "minimal", col_types = cols(survey_date = col_date(format = "%d/%m/%Y"))) |> 
     # reformat "crop_type" and "crop_stage" columns in line with multiple choice odk format: "crop_group", "crop_variety", "crop_stage"
     standardise_crop_variables(keep_raw = FALSE),
 
   ## b) Live-trap data entered in-between retiring access database and starting ODK
-  data_csv_traps = read_csv("raw_data/survey_data/csv_data_entry/raw_data_csv_trap_2026.csv", show_col_types = FALSE, name_repair = "minimal", col_types = cols(session_start_date = col_date(format = "%d/%m/%Y"), session_end_date = col_date(format = "%d/%m/%Y"), survey_date = col_date(format = "%d/%m/%Y"), pit_tag_id = col_character())) |>
+  # track single file for changes
+  tar_file(data_csv_traps_file, "raw_data/survey_data/csv_data_entry/raw_data_csv_trap_2026.csv"),
+  data_csv_traps = read_csv(data_csv_traps_file, show_col_types = FALSE, name_repair = "minimal", col_types = cols(session_start_date = col_date(format = "%d/%m/%Y"), session_end_date = col_date(format = "%d/%m/%Y"), survey_date = col_date(format = "%d/%m/%Y"), pit_tag_id = col_character())) |>
     # reformat "crop_type" and "crop_stage" columns in line with multiple choice odk format: "crop_group", "crop_variety", "crop_stage"
     standardise_crop_variables(keep_raw = FALSE),
 
@@ -183,7 +187,9 @@ tar_plan(
     # reformat "crop_type" and "crop_stage" columns in line with multiple choice odk format: "crop_group", "crop_variety", "crop_stage"
     standardise_crop_variables(keep_raw = FALSE) |>
     # drop session col as not used in other data sources
-    dplyr::select(-dplyr::any_of("session")),
+    dplyr::select(-dplyr::any_of("session")) |>
+    # NSW DPIRD surveys count as Monitoring
+    dplyr::mutate(project = "CSIRO_monitoring"),
   
   
   # iii. MS Access: Monitoring project  ---------------------------------------------------------------------------------------------------------------------
@@ -226,16 +232,29 @@ tar_plan(
   # Citizen-science mouse sightings from the FeralScan / MouseAlert platform. Each record is an ordinal abundance observation (none / low / medium / high) submitted by a farmer or member of the public.
   
   # Track the database file for changes 
-  tar_file(mouse_alert_file, "raw_data/survey_data/mouse_alert/species_data_Mouse_Sighting_2026-9-24.csv"),
+  tar_file(mouse_alert_file, "raw_data/survey_data/mouse_alert/species_data_Mouse_Sighting_2026-12-11.csv"),
   
-  # clean the MouseAlert data 
+  # clean the MouseAlert data, dropping CSIRO staff reports (our own surveys logged twice) -- see r/a_clean_data_mouse_alert.R
   data_mouse_alert = clean_data_mouse_alert(mouse_alert_file),
   
   # restrict MouseAlert to AE zones with structured survey data 
   data_mouse_alert_filtered = filter_mouse_alert_to_structured_zones(data_mouse_alert, data_traps, data_rapid, aez),
 
+
+  # vi. ODK farmer observations -----------------------------------------------------------------------------------------------------------------------------
+  # Farmer reports of mouse activity (none / low / medium / high) at a pin or over a drawn boundary, from the ODK "Report Mouse Activity" form.
+
+  # Track the form's export folder; cue = "always" re-lists it every run, so a newly added file is picked up.
+  tar_file(odk_farmer_obs_files, list.files("raw_data/survey_data/odk/odk_farmer_observations", full.names = TRUE, recursive = TRUE), cue = tar_cue(mode = "always")),
+
+  # One row per report x paddock, in the MouseAlert schema -- see r/a_clean_data_odk_farmer_obs.R.
+  data_odk_farmer_obs = clean_data_odk_farmer_obs(odk_farmer_obs_files, custom_paddocks_path = paddocks_by_hand, gapfill_paddocks_path = paddocks_das_gapfill),
+
+  # Restrict to AE zones with structured survey data, as for MouseAlert.
+  data_odk_farmer_obs_filtered = filter_mouse_alert_to_structured_zones(data_odk_farmer_obs, data_traps, data_rapid, aez),
+
   
-  # vi. Historic: Walpeup (Victoria, Mallee) 1983-2004 live-trap data ---------------------------------------------------------------------------------------
+  # vii. Historic: Walpeup (Victoria, Mallee) 1983-2004 live-trap data ---------------------------------------------------------------------------------------
 
   # shared crop/habitat code lookup (also used by clean_historic_data_coleambally() below)
   habitat_lookup = read_csv("raw_data/habitat_codes.csv", show_col_types = FALSE),
@@ -246,7 +265,7 @@ tar_plan(
     standardise_crop_variables(keep_raw = FALSE),
   
 
-  # vii. Historic: Roseworthy (South Australia) 1980-2000 live-trap data ------------------------------------------------------------------------------------
+  # viii. Historic: Roseworthy (South Australia) 1980-2000 live-trap data ------------------------------------------------------------------------------------
   # No individual-capture data exists in this source (only a per-session capture count)
   
   # Clean data file. Note Scrub/Fenceline traplines are excluded to stay consistent with the project's crop-focused convention; only Crop and Pasture are kept. 
@@ -255,14 +274,14 @@ tar_plan(
     standardise_crop_variables(keep_raw = FALSE),
 
 
-  # viii. Historic: Coleambally (NSW, Murrumbidgee Irrigation Area) live-trap monitoring --------------------------------------------------------------------
+  # ix. Historic: Coleambally (NSW, Murrumbidgee Irrigation Area) live-trap monitoring --------------------------------------------------------------------
   # Live-trap data, 1998-2002, control (non-treatment) grids only (its chew-card sibling file is deliberately not integrated).
   data_historic_coleambally_traps = clean_historic_data_coleambally("raw_data/survey_data/historical_data/coleambally/ALLFARMS.csv", "raw_data/survey_data/historical_data/coleambally/farm_coordinates.csv", habitat_lookup) |>
     # reformat crop columns in line with multiple choice odk format: "crop_group", "crop_variety", "crop_stage"
     standardise_crop_variables(keep_raw = FALSE),
 
   
-  # ix. Historic: Darling Downs QLD live-trap 2001-2008 data ------------------------------------------------------------------------------------------------
+  # x. Historic: Darling Downs QLD live-trap 2001-2008 data ------------------------------------------------------------------------------------------------
  
   # clean data margin/verge traplines are excluded (only position == "paddock" is kept)
   # the separate region-level qld_trap_indices_1972_2009_matt.csv file is deliberately not used (no site/coordinate resolution, structurally incompatible with this project's paddock-based schema).
@@ -305,7 +324,8 @@ tar_plan(
 
   
   # iii. List all three together ----------------------------------------------------------------------------------------------------------------------------
-  data_list = list("traps" = data_traps, "rapid" = data_rapid, "observations" = data_mouse_alert_filtered),
+  # "observations" holds both citizen sources (MouseAlert and ODK farmer reports), told apart by data_source.
+  data_list = list("traps" = data_traps, "rapid" = data_rapid, "observations" = dplyr::bind_rows(data_mouse_alert_filtered, data_odk_farmer_obs_filtered)),
 
   
   
@@ -331,9 +351,11 @@ tar_plan(
   
   # track hand-drawn paddock file (paddocks missing from epaddocks) so downstream targets re-run when it changes
   tar_file(paddocks_by_hand, "raw_data/predictor_variables/paddocks_by_hand/paddocks_by_hand.gpkg"),
+  # track the frozen DAS gap-fill paddocks (Mallee ePaddock gaps) -- built once by hand, see r/a_build_das_gapfill_paddocks.R
+  tar_file(paddocks_das_gapfill, "raw_data/predictor_variables/paddocks_by_hand/paddocks_das_gapfill.gpkg"),
 
   # (i) Load ePaddock polygons proximal to survey sites (to save on computation); 
-  paddocks_sf = load_paddocks(data_list_clean, custom_paddocks_path = paddocks_by_hand) |>
+  paddocks_sf = load_paddocks(data_list_clean, custom_paddocks_path = paddocks_by_hand, gapfill_paddocks_path = paddocks_das_gapfill) |>
     # attach static spatial covariates extracted over each full polygon;
     # ae_zone — intersection join then snap unmatched systematic paddocks to nearest AEZ; MouseAlert-only paddocks outside the AEZ boundary are left as NA (not snapped).
     attach_aez(aez, data_list = data_list_clean, snap_dist = 15000) |>
@@ -443,6 +465,18 @@ tar_plan(
   }),
 
 
+  # 9) Survey coverage figures  -----------------------------------------------------------------------------------------------------------------------------
+
+  # Outline of the grain-growing area (SA2 cropping regions, external border only) for survey maps -- see r/a_build_grain_area_outline.R.
+  grain_area_outline = build_grain_area_outline(cropping_regions),
+
+  # Map + paddocks-per-year figure (PNG and GIF) of modern monitoring, 2012 onwards -- see r/a_plot_survey_coverage.R.
+  tar_file(survey_coverage_figures, plot_survey_coverage(surveys_all, aus_shp, grain_area_outline)),
+
+  # Map + trap-success figure (PNG and GIF) of the pre-2012 long-term studies -- see r/a_plot_survey_history.R.
+  tar_file(survey_history_figures, plot_survey_history(surveys_all, aus_shp, grain_area_outline)),
+
+
   # B) PROCESS TEMPORALLY-VARYING COVARIATES ----------------------------------------------------------------------------------------------------------------
 
   # 1) Shared set-up ----------------------------------------------------------------------------------------------------------------------------------------
@@ -468,7 +502,8 @@ tar_plan(
   # first_year = 1980 matches the earliest trap survey data (1980-04-06); GPP covers 1982+ (PML-V2 splice, section 2), rain/soil_moisture/min_temp 1970+ (sections 3-5), so 1980-1981 rows only miss GPP, and every other row gets full coverage. Extra lead-in years before the earliest real survey also give any future lagged covariate (Section C) real history to look back on, not just NA.
   paddock_month_grid = paddocks_sf |>
     sf::st_drop_geometry() |>
-    dplyr::filter(paddock_id %in% structured_paddock_ids) |>
+    # Structured-survey paddocks plus those with only citizen observations (MouseAlert, farmer reports), so the plague HMM can use both.
+    dplyr::filter(paddock_id %in% c(structured_paddock_ids, data_list_clean_paddocks$observations$paddock_id)) |>
     dplyr::transmute(paddock_id, longitude = longitude_paddock, latitude = latitude_paddock) |>
     build_monthly_rows(site_id_cols = "paddock_id", first_year = 1970),
 
@@ -546,6 +581,17 @@ tar_plan(
     job_name       = paste0("gpp_viirs_nongf_", format(Sys.Date(), "%Y%m%d")),
     time_out       = 28800)),
 
+  # Download NOAA-20 VIIRS non-gap-filled (second near-real-time fallback, for when Suomi-NPP's own NRT product lags).
+  tar_file(gpp_files_viirs_noaa20, download_gpp(
+    roi            = covariate_download_region,
+    out_dir        = "raw_data/predictor_variables/gpp/viirs_noaa20",
+    earthdata_user = "mwr25",
+    product        = "VJ117A2.002",
+    start_date     = paste0(gpp_viirs_recent_blocks[[1]], "-01-01"),
+    end_date       = todays_date,
+    job_name       = paste0("gpp_viirs_noaa20_", format(Sys.Date(), "%Y%m%d")),
+    time_out       = 28800)),
+
 
 # @knitr gpp-step-ii
   # ii. Load and clamp NASA composites (composite grain) -----------------------------------------------------------------------------------------------------
@@ -593,6 +639,14 @@ tar_plan(
     resources = heavy_resources
   ),
 
+  # NOAA-20 VIIRS non-gap-filled -- the full accumulated record, same as Suomi-NPP's above.
+  tar_terra_rast(
+    composite_gpp_rast_viirs_noaa20,
+    load_and_clamp_gpp_composites(gpp_files_viirs_noaa20),
+    gdal      = covariate_gdal_options,
+    resources = heavy_resources
+  ),
+
 
 # @knitr gpp-step-iii
   # iii. Determine bias in NASA products   ----------------------------------------------------------------------------------------------------------------
@@ -603,6 +657,9 @@ tar_plan(
 
   # Diagnostic: how well MOD17 and VNP17 agree, over the frozen portion of their real 2012+ overlap -- composite_gpp_rast_modis is the untrimmed full archive (i. above), composite_gpp_rast_viirs_gf_frozen is pure, stable VIIRS (ii. above), so intersect() inside compare_gpp_rasters() finds the overlap on its own, again by exact composite date. rast_a = MODIS, rast_b = VIIRS -- positive bias_mean means VIIRS reads higher.
   gpp_modis_bias_check = compare_gpp_rasters(composite_gpp_rast_modis, composite_gpp_rast_viirs_gf_frozen, structured_survey_points),
+
+  # Diagnostic: how well NOAA-20 non-gap-filled and Suomi-NPP gap-filled VIIRS agree, over their overlap (2025+).
+  gpp_noaa20_bias_check = compare_gpp_rasters(composite_gpp_rast_viirs_noaa20, composite_gpp_rast_viirs_gf, structured_survey_points),
 
 
 # @knitr gpp-step-iv
@@ -622,11 +679,17 @@ tar_plan(
   # Corrected non-gap-filled VIIRS, full range -- only its dates where gap-filled hasn't published yet ever end up in the merged record below (GF is used automatically, where both cover a period), so no separate per-composite-date splice function is needed -- see combine_spatraster_list()'s own header for why.
   tar_terra_rast(composite_gpp_rast_viirs_nongf_corrected, apply_gpp_pixel_ratio_correction(composite_gpp_rast_viirs_nongf, gpp_gf_pixel_ratio_rast, months_of = composite_gpp_months_of), gdal = covariate_gdal_options),
 
+  # Pixel-scale ratio correction for NOAA-20 non-gap-filled VIIRS -- towards Suomi-NPP gap-filled VIIRS, over their overlap.
+  tar_terra_rast(gpp_noaa20_pixel_ratio_rast, build_gpp_pixel_ratio_raster(composite_gpp_rast_viirs_gf, composite_gpp_rast_viirs_noaa20, months_of = composite_gpp_months_of), gdal = covariate_gdal_options),
+
+  # Corrected NOAA-20 non-gap-filled VIIRS -- only used for dates neither Suomi-NPP product has published yet (v. below).
+  tar_terra_rast(composite_gpp_rast_viirs_noaa20_corrected, apply_gpp_pixel_ratio_correction(composite_gpp_rast_viirs_noaa20, gpp_noaa20_pixel_ratio_rast, months_of = composite_gpp_months_of), gdal = covariate_gdal_options),
+
 
 # @knitr gpp-step-v
   # v. Splice NASA sources into one continuous stack ----------------------------------------------------------------------------------------------------------
-  # Still composite grain -- merge every source into one continuous stack, most-robust-source-first: gap-filled VIIRS (frozen + recent, wherever it actually has real data), then corrected non-gap-filled VIIRS as the fallback for whatever gap-filled hasn't published yet, then corrected MODIS as the final fallback for anything VIIRS doesn't cover at all (not raw MODIS -- iv. above).
-  tar_terra_rast(composite_gpp_rast, combine_spatraster_list(list(composite_gpp_rast_viirs_gf, composite_gpp_rast_viirs_nongf_corrected, composite_gpp_rast_modis_corrected)), gdal = covariate_gdal_options),
+  # Still composite grain -- merge every source into one continuous stack, most-robust-source-first: gap-filled VIIRS (frozen + recent, wherever it actually has real data), then corrected non-gap-filled VIIRS as the fallback for whatever gap-filled hasn't published yet, then corrected NOAA-20 VIIRS for dates Suomi-NPP's own NRT product hasn't published yet, then corrected MODIS as the final fallback for anything VIIRS doesn't cover at all (not raw MODIS -- iv. above).
+  tar_terra_rast(composite_gpp_rast, combine_spatraster_list(list(composite_gpp_rast_viirs_gf, composite_gpp_rast_viirs_nongf_corrected, composite_gpp_rast_viirs_noaa20_corrected, composite_gpp_rast_modis_corrected)), gdal = covariate_gdal_options),
 
 
 # @knitr gpp-step-vi
@@ -671,7 +734,13 @@ tar_plan(
   # Both finished, independent products (A's monthly_gpp_rast, B's pml_gpp_rast) exist by this point -- everything below just combines them. PML only ever extends the record backwards (1982-1999, the one stretch neither MODIS nor VIIRS reaches) -- see combine_spatraster_list()'s own header for how the merge below only uses PML's own corrected values where NASA genuinely has nothing, with no manual pre-trim needed.
 
   # Resample NASA's finished record onto the standard covariate grid (section 1's own covariate_grid_template, not pml_gpp_rast directly -- see that target's own comment) -- PML's own comparison/correction reference.
-  tar_terra_rast(monthly_gpp_rast_coarse, resample_to_grid(monthly_gpp_rast, covariate_grid_template), gdal = covariate_gdal_options),
+  # Block-averaged rather than terra::resample()d, since GPP's 500 m grid nests exactly in the 0.1 degree grid (~13 min vs ~6 h) -- see r/b_aggregate_to_grid.R.
+  tar_terra_rast(
+    monthly_gpp_rast_coarse,
+    aggregate_to_grid(monthly_gpp_rast, covariate_grid_template),
+    gdal      = covariate_gdal_options,
+    resources = heavy_resources
+  ),
 
   # Diagnostic: how well PML and this pipeline's own (corrected) NASA record agree, over their full 1982-2020 overlap. rast_a = our own record, rast_b = PML -- positive bias_mean means PML reads higher.
   gpp_pml_bias_check = compare_gpp_rasters(monthly_gpp_rast_coarse, pml_gpp_rast, structured_survey_points),
@@ -729,14 +798,20 @@ tar_plan(
   # xi. Fine-scale, focal-smoothed GPP -- rapid assessment detection covariate ------------------------------------------------------------------------------
   # Native-resolution (not the shared 0.1 degree grid), locally-smoothed GPP for burrow_count's own detection formula.
   # Built for every state with a paddock -- chewcard_count_exploration.qmd (Section D) and the plague HMM both need it wherever there's data.
-  tar_terra_rast(gpp_focal_raster, build_gpp_focal_raster(monthly_gpp_rast, paddocks_sf_with_soil_type), gdal = covariate_gdal_options),
+  # Bounding box of every paddock, as its own target so the rasters below only rebuild when the extent changes, not whenever a paddock is added.
+  paddocks_bbox = sf::st_bbox(paddocks_sf_with_soil_type),
+  tar_terra_rast(gpp_focal_raster, build_gpp_focal_raster(monthly_gpp_rast, paddocks_bbox), gdal = covariate_gdal_options),
   # Every month, not just season-end months, so burrow detection can read crop cover at the survey's own month (same crop and 3x3 smoothing as above).
   tar_terra_rast(gpp_focal_raster_monthly, {
-    crop_extent <- terra::ext(sf::st_bbox(paddocks_sf_with_soil_type)) + 0.1
+    crop_extent <- terra::ext(paddocks_bbox) + 0.1
     compute_focal_raster(terra::crop(monthly_gpp_rast, crop_extent), window = 3)
   }, gdal = covariate_gdal_options),
-  # Coverage check, kept as its own target (not bundled into the build above).
-  gpp_focal_coverage_check = warn_gpp_focal_coverage_gaps(gpp_focal_raster, paddocks_sf_with_soil_type),
+  # Three long-term live-trap paddocks (one per AE zone) plotted in gpp_processing.qmd, as their own target so adding a paddock doesn't re-render that report.
+  gpp_demo_paddocks = dplyr::filter(paddocks_sf_with_soil_type, paddock_id %in% c(2288853, 4056644, 1231334)) |>
+    sf::st_drop_geometry() |>
+    dplyr::transmute(paddock_id, longitude = longitude_paddock, latitude = latitude_paddock, ae_zone, state) |>
+    # longest trap history first
+    dplyr::arrange(match(paddock_id, c(2288853, 4056644, 1231334))),
 
 
 # @knitr gpp-step-end
@@ -1109,6 +1184,9 @@ tar_plan(
     attach_raster_covs(frost_days3_raster, "frost_days3", period_col = "season_end_month_year") |>
     attach_raster_covs(frost_days3_departure_raster, "frost_days3_departure", period_col = "season_end_month_year"),
 
+  # Flag paddocks with no fine-scale GPP in any season -- see r/b_warn_gpp_focal_coverage_gaps.R.
+  gpp_focal_coverage_check = warn_gpp_focal_coverage_gaps(paddock_season_covs),
+
 
   # 7) Section B summary report -----------------------------------------------------------------------------------------------------------------------------
   # Documents each covariate's source, processing and outcome, with plots and lag/window
@@ -1129,6 +1207,8 @@ tar_plan(
   # rapid assessment (burrow/chewcard) genuinely has zero records before 2012 -- kept at the
   # function's own 2009 default rather than also extended, since there's no real data to gain.
   survey_visit_grid_rapid = build_survey_visit_grid(data_list_clean_paddocks$rapid, survey_type = "rapid"),
+  # Citizen observations (MouseAlert from 2014, farmer reports from 2026): one row per report, same 2009 start as rapid.
+  survey_visit_grid_observations = build_survey_visit_grid(data_list_clean_paddocks$observations, survey_type = "observations"),
 
 
   # 2) Add 1-season-lagged covariates -----------------------------------------------------------------------------------------------------------------------
@@ -1149,6 +1229,12 @@ tar_plan(
     paddock_season_covs_lagged = paddock_season_covs_lagged,
     paddocks_sf_with_soil_type = paddocks_sf_with_soil_type,
     survey_type                = "rapid"
+  ),
+  survey_model_data_observations = build_survey_model_data(
+    survey_visit_grid          = survey_visit_grid_observations,
+    paddock_season_covs_lagged = paddock_season_covs_lagged,
+    paddocks_sf_with_soil_type = paddocks_sf_with_soil_type,
+    survey_type                = "observations"
   ),
 
 
@@ -1184,12 +1270,14 @@ tar_plan(
   # Semi-supervised HMM state anchor -- paddock-scale point-in-polygon match against recent_plague_maps, see r/c_anchor_plague_state.R.
   # Every paddock-season from census_start to the latest mapped season is non-plague unless inside a polygon mapped that season.
   # Summer maps (inferred from adjacent seasons) and the listed state-seasons (build-up or tail, not plague) give no plague anchors -- see r/c_anchor_plague_state.R.
+  # Only severe extents give plague anchors; moderate extents are left unanchored -- see r/c_anchor_plague_state.R.
   plague_state_anchors = anchor_plague_state(survey_state_wide, recent_plague_maps,
-    census_start     = "Summer 2013",
-    map_season_scope = "region",
-    drop_summer_maps = TRUE,
-    drop_map_seasons = c("Spring 2021 NSW", "Winter 2020 QLD", "Winter 2020 SA", "Spring 2020 SA", "Winter 2020 NSW",
-                         "Autumn 2021 SA", "Winter 2021 SA", "Spring 2021 SA")
+    census_start      = "Summer 2013",
+    map_season_scope  = "region",
+    drop_summer_maps  = TRUE,
+    drop_map_seasons  = c("Spring 2021 NSW", "Winter 2020 QLD", "Winter 2020 SA", "Spring 2020 SA", "Winter 2020 NSW",
+                          "Autumn 2021 SA", "Winter 2021 SA", "Spring 2021 SA", "Winter 2026 Kwinana West"),
+    plague_severities = "severe"
   ),
 
 
@@ -1383,6 +1471,10 @@ tar_plan(
     `3>2` = "0"
   ),
 
+  # Transition coefficients held at a set value rather than estimated -- see r/e_fit_plague_hmm.R's header.
+  # post_plague on medium -> plague has no finite estimate (almost no onsets in post-plague seasons), so it's fixed at -10.
+  plague_transition_fixed = c("S2>S3.post_plague" = -10),
+
 
   # 3) Fit the plague HMM --------------------------------------------------------------------------------------------------------------------------------------
 
@@ -1390,12 +1482,13 @@ tar_plan(
   # Keeps the best of 3 valid fits (fits land in local optima ~20 objective units apart), from up to 9 attempts; stops at 2 if they agree within 1 unit.
   # With no valid fit, accepts flagged (not formally converged) attempts that agree within 4 objective units -- see r/e_fit_plague_hmm_subprocess.R.
   plague_hmm = fit_plague_hmm_subprocess(hmm_data,
-    observation_model = hmm_observation_model,
-    transition_model  = hmm_transition_model,
-    max_attempts      = 9,
-    n_valid           = 3,
-    valid_agree_tol   = 1,
-    agree_tol         = 4
+    observation_model     = hmm_observation_model,
+    transition_model      = hmm_transition_model,
+    fixed_transition_coef = plague_transition_fixed,
+    max_attempts          = 9,
+    n_valid               = 3,
+    valid_agree_tol       = 1,
+    agree_tol             = 4
   ),
 
   # Posterior-predictive check (2026-09) -- a genuinely different diagnostic from pseudo-residuals (r/e_fit_plague_hmm.R's own header documents ~18 formula/
@@ -1558,6 +1651,8 @@ tar_plan(
     bandwidth_km = state_spread_scores$settings$bandwidth_km[1],
     prior_weight = state_spread_scores$settings$prior_weight[1]
   ),
+  # Each forecast cell's distance to the nearest paddock surveyed in the last year, for fading unsurveyed areas on the forecast map -- see r/e_distance_to_recent_surveys.R.
+  forecast_survey_distance = distance_to_recent_surveys(current_state_map, survey_state_wide, recent_seasons = 4),
 
 
   # 6) Summary report --------------------------------------------------------------------------------------------------------------------------------------------
@@ -1603,7 +1698,17 @@ tar_plan(
     # dependency: re-convert whenever the page is re-rendered
     forecast_html
     mouse_update_pdf_from_html(html_path = "quarto_reports/mouseforecast.com/model_forecast.html", pdf_path = mouse_update_pdf_path("mouse_updates"))
-  })
+  }),
+
+
+  # 8) Annual report -------------------------------------------------------------------------------------------------------------------------------------------
+
+  # Field data collected since December 2025 by source, GRDC subregion and season, then the pipeline and model.
+  tar_quarto(annual_report_html,
+             path        = "quarto_reports/annual_report.qmd",
+             extra_files = c("quarto_reports/images/pipeline_diagram.svg", "quarto_reports/images/model_diagram.svg"),
+             quiet       = TRUE,
+             deployment  = "main")
 
 )
 

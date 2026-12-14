@@ -51,7 +51,7 @@ library(terra)
 store_path <- if (dir.exists("_targets")) "_targets" else "../../_targets"
 r_path <- if (dir.exists("r")) "r" else "../../r"
 qmd_dir <- if (dir.exists("quarto_reports/mouseforecast.com")) "quarto_reports/mouseforecast.com" else "."
-tar_load(c(plague_hindcast, plague_hindcast_scores, current_state_map, state_spread_scores, aez, aus_shp, surveys_all), store = store_path)
+tar_load(c(plague_hindcast, plague_hindcast_scores, current_state_map, state_spread_scores, forecast_survey_distance, aez, aus_shp, surveys_all), store = store_path)
 source(file.path(r_path, "a_season_info.R"))
 
 ## Town labels for map orientation, as on the current page.
@@ -63,11 +63,11 @@ names(town_labels)[1] <- "name"
 
 theme_update(panel.grid = element_blank(), legend.position = "bottom")
 
-## The model's three states as grower activity levels (low, moderate, high), as a traffic light: ColorBrewer's red-yellow-green end colours,
-## which differ in lightness as well as hue (dark green, light amber, deep red), so they stay distinct for
-## colour-blind readers and in print, unlike a bright green beside a pale yellow.
+## The model's three states as grower activity levels (low, moderate, high) in blue, amber and red. Green and red
+## look alike to readers with red-green colour blindness (the most common kind), so low is blue; all three stay
+## distinct for every type of colour vision. The amber is dark enough to tell from a faded (less certain) cell.
 phase_labels <- c("Low", "Moderate", "High")
-phase_colours <- c(Low = "#1a9641", Moderate = "#fdae61", High = "#d7191c")
+phase_colours <- c(Low = "#2c7bb6", Moderate = "#E69F00", High = "#d7191c")
 ```
 
 ```{r}
@@ -89,6 +89,15 @@ cells <- current_state_map[!is.na(current_state_map$spread_1), ] |>
 ## their colour, so the level stays visible.
 certainty <- pmax(cells$spread_1, cells$spread_2, cells$spread_3)
 colour_kept <- 0.25 + 0.75 * pmin(1, pmax(0, (certainty - 1/3) / (2/3)))
+## Cells far from any paddock surveyed in the last year are faded further (r/e_distance_to_recent_surveys.R): away
+## from surveys the forecast rests on conditions alone, with nothing on the ground to check it. Full colour within
+## fade_full_km of a surveyed paddock, falling evenly to fade_min_kept of it by fade_far_km.
+fade_full_km <- 50
+fade_far_km <- 150
+fade_min_kept <- 0.15
+km_to_survey <- forecast_survey_distance$km_to_survey[match(cells$cell, forecast_survey_distance$cell)]
+distance_kept <- fade_min_kept + (1 - fade_min_kept) * pmin(1, pmax(0, (fade_far_km - km_to_survey) / (fade_far_km - fade_full_km)))
+colour_kept <- colour_kept * distance_kept
 level_rgb <- grDevices::col2rgb(phase_colours[as.character(cells$phase)]) / 255
 faded_rgb <- level_rgb * rep(colour_kept, each = 3) + (1 - rep(colour_kept, each = 3))
 cells$phase_colour <- grDevices::rgb(faded_rgb[1, ], faded_rgb[2, ], faded_rgb[3, ])
@@ -99,6 +108,11 @@ spread_km <- state_spread_scores$settings$bandwidth_km[1]
 covariate_period <- latest$period[1]
 covariate_date <- as.Date(paste(sub(".*_", "", covariate_period), sub("_.*", "", covariate_period), "15", sep = "-"))
 forecast_season <- season_info(seq(covariate_date, by = "3 months", length.out = 2)[2])
+## Summer spans two calendar years, so its reader-facing label names both, the usual Australian form (e.g.
+## "Summer 2026–27"); season_info()'s own "Summer 2027" label is left unchanged for the rest of the pipeline.
+if (forecast_season$season == "Summer") {
+  forecast_season$label <- paste0("Summer ", forecast_season$year_adj - 1, "–", substr(forecast_season$year_adj, 3, 4))
+}
 ## The forecast season's months with their year, e.g. "September to November 2026"; a summer spanning two
 ## years gets both ("December 2026 to February 2027").
 season_start_text <- if (format(forecast_season$season_start, "%Y") == format(forecast_season$season_end, "%Y")) {
@@ -298,8 +312,10 @@ forecast_map <- function(fill_col, fill_scale) {
           ## No coordinate ticks or labels: the town names orient the reader.
           axis.text = element_blank(), axis.ticks = element_blank())
 }
-## Figure 1's caption, also saved for the email draft.
-cap_phase <- paste0("Most likely level of mouse numbers in ", forecast_season$label, " predicted across key grain-growing areas (shown at a 10 × 10 km spatial resolution). \"Low\" numbers reflect typical yearly fluctuations in mouse numbers, with \"moderate\" numbers rising above normal levels where crop damage is possible (potentially in a build-up phase), and \"high\" approaching or at concerning numbers where crop damage is likely. Paler shades show where the forecast is less certain of that level. The forecast is based on past mouse surveys, environmental conditions in the previous season, and this season's surveys at nearby paddocks.")
+## Figure 1's caption, also saved for the email draft. Only this season's surveys within about spread_km of a
+## cell change its forecast (r/e_spread_current_state.R), so the caption says "where available" rather than
+## implying every area has them.
+cap_phase <- paste0("Most likely level of mouse numbers in ", forecast_season$label, " across key grain-growing areas (about 10 × 10 km resolution). Low: normal background numbers. Moderate: above normal, with crop damage possible (numbers may be building). High: at or approaching concerning numbers, with crop damage likely. Paler shades show where the forecast is less certain: either the level itself is less clear, or no paddock has been surveyed nearby in the past year (colours fade from ", fade_full_km, " km away and are palest beyond ", fade_far_km, " km). The forecast is based on past mouse surveys, environmental conditions in the previous season and, where available, surveys this season at paddocks within about ", round(spread_km), " km.")
 ```
 
 ```{r}
@@ -334,17 +350,25 @@ Disclaimer: forecasts and recommendations are prepared by CSIRO researchers from
 
 ## Diverging at 50%: blue where moderate or high activity is less likely than not, red where more likely,
 ## white at 50%.
-forecast_map("at_least_building",
-             fill_scale = scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b", midpoint = 0.5, limits = c(0, 1),
-                                  breaks = c(0, 0.25, 0.5, 0.75, 1), labels = scales::percent, name = paste("Chance of moderate or high mouse numbers in", forecast_season$label),
-                                  guide = guide_colourbar(title.position = "top", title.hjust = 0.5, barwidth = unit(10, "cm"))))
+p_chance <- forecast_map("at_least_building",
+                         fill_scale = scale_fill_gradient2(low = "#2166ac", mid = "white", high = "#b2182b", midpoint = 0.5, limits = c(0, 1),
+                                              breaks = c(0, 0.25, 0.5, 0.75, 1), labels = scales::percent, name = paste("Chance of moderate or high mouse numbers in", forecast_season$label),
+                                              guide = guide_colourbar(title.position = "top", title.hjust = 0.5, barwidth = unit(10, "cm"))))
+## A copy of the map for the annual report (quarto_reports/annual_report.qmd), alongside email_map.png.
+ggplot2::ggsave(file.path(qmd_dir, "chance_map.png"), plot = p_chance, width = 8, height = 8 * map_fig_asp, dpi = 150, bg = "white")
+p_chance
 ```
 
 ## Report mouse activity
 
-Take 60 seconds to report mouse activity on your farm on [MouseAlert](https://feralscan.org.au/mousealert).
+Take 30 seconds to report mouse activity on your farm [using this link](https://mouse-forecast.getodk.cloud/f/pSxhfvMR8ElSL70KM52oSPSdeAgbs7x?st=vXkh0bVCMFL8MDb8X0tFALrdFMfq!2CyV3XdJpYz8Y8FsVsyiTpS1pFUYErLYgBP).
 
-We are primarily seeking observations from within paddocks (not houses or farm sheds), and particularly encourage reporting of low activity – not just observations of high mouse activity. This helps both inform and validate our forecasts.
+We are primarily seeking observations from within paddocks (not houses or farm sheds), and particularly encourage reporting of low activity – not just observations of high mouse activity. 
+
+You can also log mouse observations on [MouseAlert](https://feralscan.org.au/mousealert) if you'd prefer. 
+
+We can't scientifically survey every paddock, so observations from farmers, agronomists and the community help fill the gaps and improve our forecasts.
+
 
 ## About
 
@@ -356,7 +380,7 @@ We are actively testing and improving the statistical forecast model, and workin
 Mouse population surveys are conducted 3–4 times a year at each of the ~170 long-term monitoring sites.
 Mice are surveyed through active burrow searches and chew cards. To calibrate this data against more robust population density measurements, we also conduct live-trapping at 4 sites (Adelaide Plains SA, Northern Mallee VIC, Central West NSW and Moree NSW).
 
-Mouse monitoring data is collected by CSIRO, NSW Local Land Services, NSW Department of Primary Industries and Regional Development, Central West Farming Services, Birchip Cropping Group, and Farmanco. We also thank NSW DPIRD, who generously provide additional live-trapping survey data. Further live-trapping data is occasionally supplied through the [GRDC / CSIRO Mouse Ecology 2024–2029 project](https://research.csiro.au/rm/research-projects/mouse-ecology-2024-2029/).
+Mouse monitoring data is collected by CSIRO, NSW Local Land Services, NSW Department of Primary Industries and Regional Development (DPIRD, who also generously provide additional live-trapping survey data), Central West Farming Systems, Birchip Cropping Group, and Farmanco. Further live-trapping data is occasionally supplied through the [GRDC / CSIRO Mouse Ecology 2024–2029 project](https://research.csiro.au/rm/research-projects/mouse-ecology-2024-2029/).
 
 We also receive reports from farmers, agronomists and other community members directly. These reports are valuable, as we cannot feasibly survey every paddock across the grain-growing region.
 

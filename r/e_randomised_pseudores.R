@@ -41,7 +41,9 @@ randomised_pseudores <- function(hmm, seed = NULL,
 
   # One-step-ahead forecast state probabilities for every row (rows x states): the initial
   # distribution at the first row of each ID, otherwise the previous row's normalised forward
-  # probabilities times this row's transition matrix -- as in hmmTMB's own pseudores().
+  # probabilities times the previous row's transition matrix. tpms[, , r] links row r to row r + 1
+  # (hmmTMB's forward algorithm), so the step into row i is tpms[, , i - 1], built from row i - 1's
+  # covariates -- as in hmmTMB's own pseudores() from 2.0.0, which used row i's matrix before then.
   logforw <- hmm$forward_backward()$logforward
   tpms <- hmm$hid()$tpm(t = "all")
   delta0 <- hmm$hid()$delta0()
@@ -53,7 +55,7 @@ randomised_pseudores <- function(hmm, seed = NULL,
     } else {
       # Forward probabilities rescaled by their maximum before normalising, to avoid underflow.
       a <- exp(logforw[, i - 1] - max(logforw[, i - 1]))
-      forecast[i, ] <- as.vector(t(a / sum(a)) %*% tpms[, , i])
+      forecast[i, ] <- as.vector(t(a / sum(a)) %*% tpms[, , i - 1])
     }
   }
 

@@ -18,9 +18,8 @@
 #     (one layer per "<Season>-<year_adj>", e.g. min_temp's seasonal mean,
 #     rainfall's own per-season total), matched 1:1, no broadcasting needed.
 #   - "year_adj" -- a once-a-year raster (one layer per plain "<year>"),
-#     broadcast across every season of that year_adj cycle -- terra::extract()'s
-#     layer = argument already supports many rows mapping to the same layer,
-#     no special-casing needed. Not currently used by any covariate (rainfall's
+#     broadcast across every season of that year_adj cycle -- many rows can look
+#     up the same layer, so no special-casing is needed. Not currently used by any covariate (rainfall's
 #     former fixed-window total was the one user, since removed -- see
 #     r_not_in_use/b_build_seasonal_window_raster.R), but kept as a supported
 #     shape for any future once-a-year covariate.
@@ -31,6 +30,11 @@
 # native 500 m GPP) would need its own paddock-footprint-aware smoothing
 # instead (see r_not_in_use/b_attach_seasonal_gpp.R for that pattern, retired
 # once this pipeline stopped using native-resolution GPP as a covariate).
+#
+# The raster is read once per distinct location, for every layer needed, and
+# each row then picks its own value out of that table. Extracting row by row
+# instead (terra::extract()'s own layer = argument) gives identical values but
+# is 30-60 times slower, since data repeats each location once per period.
 #
 # Designed to be chained: attach_raster_covs() can be called repeatedly on
 # the same data with a different raster/var_name (and period_col) each time,
@@ -57,25 +61,25 @@ attach_raster_covs <- function(data, raster, var_name, period_col = "month_year"
 
   # ── 1. Only rows whose period has a matching raster layer can be
   # extracted -- everything else stays NA (see header note) ────────────────
-  available_layers <- names(raster)
   period_values <- as.character(data[[period_col]])
-  extract_mask  <- period_values %in% available_layers
-  data_subset   <- data[extract_mask, ]
-
-  data_vect <- terra::vect(
-    sf::st_as_sf(data_subset, coords = c("longitude", "latitude"), crs = 4326)
-  )
-
-  # layer = each row's own period value extracts each row from its own
-  # matching layer in one call, rather than looping per period value --
-  # multiple rows sharing the same period (e.g. every season in the same
-  # year_adj cycle, for a once-a-year raster) all read from that one shared
-  # layer fine.
-  extracted <- terra::extract(raster, data_vect, layer = period_values[extract_mask])
+  needed_layers <- intersect(names(raster), period_values)
 
   new_col <- var_name
   data[[new_col]] <- NA_real_
-  data[[new_col]][extract_mask] <- extracted$value
+
+  if (length(needed_layers) > 0) {
+    # Each distinct location, once (see header for why).
+    location_key <- paste(data$longitude, data$latitude)
+    first_row    <- which(!duplicated(location_key))
+    locations    <- cbind(data$longitude[first_row], data$latitude[first_row])
+
+    # Every needed layer at every location: one row per location, one column per layer.
+    location_values <- as.matrix(terra::extract(raster[[needed_layers]], locations))
+
+    # Each row's own value, looked up by its location (row) and period (column); NA where the period has no layer.
+    data[[new_col]] <- location_values[cbind(match(location_key, location_key[first_row]),
+                                             match(period_values, needed_layers))]
+  }
 
   # ── 2. Integrity checks -- catch a silent row-count or column-shape
   # mismatch rather than let it propagate downstream unnoticed ─────────────

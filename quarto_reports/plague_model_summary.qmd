@@ -100,7 +100,6 @@ covariate_labels <- c(
 label_of <- function(v) ifelse(v %in% names(covariate_labels), covariate_labels[v], v)
 ## Units of each numeric covariate, for axis titles (anomalies are leave-one-out z-scores; r/b_compute_loo_anomaly_raster.R).
 covariate_units <- c(
-  rain_whiplash_trough_to_peak = "rise in 30-month rainfall z-score from its 12-month low",
   gpp_anomaly = "z-score", gpp_rolling6_anomaly = "z-score", gpp_rolling3_anomaly = "z-score",
   soil_moisture_rolling12_anomaly = "z-score", soil_moisture_rolling36_anomaly = "z-score",
   soil_moisture_rolling6_anomaly = "z-score", soil_moisture_anomaly = "z-score", prev_rain_anomaly = "z-score",
@@ -108,11 +107,17 @@ covariate_units <- c(
   soil_moisture = "% root-zone", soil_moisture_survey = "% root-zone",
   min_temp_cold_days12 = "nights below 2 °C", dry_months_before = "months below 20 mm"
 )
+## Axis titles written out in full, used in place of the name + units pattern below where that reads poorly.
+axis_title_overrides <- c(
+  rain_whiplash_trough_to_peak = "Rainfall whiplash: degree of switch from sustained low to sustained high (anomaly) in past year"
+)
 ## A covariate's axis title: its readable name with its units, inside the name's own brackets where it has them.
 axis_label_of <- function(v) {
   label <- label_of(v)
   unit <- ifelse(v %in% names(covariate_units), covariate_units[v], NA_character_)
-  ifelse(is.na(unit), label, ifelse(endsWith(label, ")"), paste0(sub("\\)$", "", label), "; ", unit, ")"), paste0(label, " (", unit, ")")))
+  built <- ifelse(is.na(unit), label, ifelse(endsWith(label, ")"), paste0(sub("\\)$", "", label), "; ", unit, ")"), paste0(label, " (", unit, ")")))
+  ## A full written-out title, where one is given, takes precedence.
+  ifelse(v %in% names(axis_title_overrides), axis_title_overrides[v], built)
 }
 ## Facet strips drawn below each panel's x axis (or left of its y axis), styled as that axis's title, so each
 ## stacked panel's covariate is labelled where an axis title belongs.
@@ -704,6 +709,12 @@ mapped_seasons <- recent_plague_maps |>
   distinct(season, year) |>
   arrange(year, match(season, season_order))
 first_mapped_year <- min(mapped_seasons$year)
+## Mapped seasons with a severe extent outside summer: the ones that can give plague anchors.
+n_anchor_seasons <- recent_plague_maps |>
+  sf::st_drop_geometry() |>
+  filter(severity == "severe", season != "Summer") |>
+  distinct(season, year) |>
+  nrow()
 
 ## Each state's mean probability by season, across all paddock-seasons.
 season_shares <- purrr::map_dfr(seq_along(state_labels), function(k) {
@@ -722,40 +733,35 @@ season_shares <- purrr::map_dfr(seq_along(state_labels), function(k) {
 - **What the surveys say.** Against the low state, expected trap catches are `r round(stream_ratio(stream_info$stream_label[1], "Medium"), 1)` times higher in the medium state and `r round(stream_ratio(stream_info$stream_label[1], "Plague"), 1)` times in plague; burrow counts `r round(stream_ratio(stream_info$stream_label[2], "Medium"), 1)` and `r round(stream_ratio(stream_info$stream_label[2], "Plague"), 1)` times.
 - **Forecast skill varies by region.** On recorded plague years before 2013, which the model never saw, one-year-ahead onset risk separates plague from non-plague years well in `r and_join(skilled_states)` (AUC ≥ 0.75)`r if (length(weak_states) > 0) paste0(" but poorly in ", and_join(weak_states), " (AUC < 0.6)") else ""`; the overall within-state AUC is `r fmt2(get_hindcast("onset_lead", "hindcast"))`.
 - **Model checks.** Randomised residuals have means `r fmt2(min(pr_summary$Mean))` to `r fmt2(max(pr_summary$Mean))` and SDs `r fmt2(min(pr_summary$SD))` to `r fmt2(max(pr_summary$SD))`. `r if (length(ppc_outside) > 0) paste0("Data simulated from the model match the real data except for the ", and_join(ppc_label(ppc_outside)), ".") else "Data simulated from the model match every checked statistic."`
-- **Data.** `r format(n_rows, big.mark = ",")` paddock-seasons across `r n_paddocks` paddocks in `r length(fit_states)` states; `r format(anchor_counts[["3"]], big.mark = ",")` anchored to plague from `r nrow(mapped_seasons)` hand-mapped plague seasons since `r first_mapped_year`, `r format(anchor_counts[["2"]] + anchor_counts[["2,3"]], big.mark = ",")` ruled out of the low state by high trap or burrow counts, and `r format(sum(hmm_data$trap_low), big.mark = ",")` well-trapped sessions with low trap success ruled out of plague.
+- **Data.** `r format(n_rows, big.mark = ",")` paddock-seasons across `r n_paddocks` paddocks in `r length(fit_states)` states; `r format(anchor_counts[["3"]], big.mark = ",")` anchored to plague from the severe extents of `r n_anchor_seasons` hand-mapped plague seasons since `r first_mapped_year`, `r format(anchor_counts[["2"]] + anchor_counts[["2,3"]], big.mark = ",")` ruled out of the low state by high trap or burrow counts, and `r format(sum(hmm_data$trap_low), big.mark = ",")` well-trapped sessions with low trap success ruled out of plague.
 
 ## How the model works
 
 ```{=html}
 <figure>
-<svg viewBox="0 0 980 560" role="img" aria-label="Diagram of the three-state seasonal hidden Markov model: low, medium and plague hidden states, with transitions low to medium, medium to plague, medium to low and plague to low each driven by its own covariates; each season's hidden state emits three conditionally independent observation streams (trap_count, burrow_count, chewcard_count)." style="max-width:100%;height:auto;font-family:inherit;">
+<svg viewBox="0 0 980 465" role="img" aria-label="Diagram of the three-state seasonal hidden Markov model: low, build-up and outbreak hidden states, with transitions low to build-up, build-up to outbreak, build-up to low and outbreak to low; each season's hidden state is observed through a sub-model for each data type (trap_count, burrow_count, chewcard_count) linked to the shared process model." style="max-width:100%;height:auto;font-family:inherit;">
   <defs>
     <marker id="arrowN" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="currentColor" />
     </marker>
   </defs>
 
-  <text x="50" y="26" font-size="13" font-weight="600" fill="currentColor">PROCESS MODEL — hidden-state transitions, one season to the next</text>
+  <text x="50" y="26" font-size="13" font-weight="600" fill="currentColor">PROCESS MODEL — hidden-state transitions from one season to next using predictor variables</text>
 
   <circle cx="180" cy="150" r="42" fill="#3F5B45" fill-opacity="0.18" stroke="#3F5B45" stroke-width="1.8" />
   <text x="180" y="156" text-anchor="middle" font-size="15" font-weight="600" fill="currentColor">Low</text>
   <circle cx="490" cy="150" r="42" fill="#C99A34" fill-opacity="0.18" stroke="#C99A34" stroke-width="1.8" />
-  <text x="490" y="156" text-anchor="middle" font-size="15" font-weight="600" fill="currentColor">Medium</text>
+  <text x="490" y="156" text-anchor="middle" font-size="15" font-weight="600" fill="currentColor">Build-up</text>
   <circle cx="800" cy="150" r="42" fill="#7A2626" fill-opacity="0.18" stroke="#7A2626" stroke-width="1.8" />
-  <text x="800" y="156" text-anchor="middle" font-size="15" font-weight="600" fill="currentColor">Plague</text>
+  <text x="800" y="156" text-anchor="middle" font-size="15" font-weight="600" fill="currentColor">Outbreak</text>
 
   <path d="M 222 138 L 446 138" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arrowN)" />
-  <text x="334" y="128" text-anchor="middle" font-size="11" fill="currentColor">conditions turn good (3-month GPP, soil moisture)</text>
   <path d="M 446 164 L 222 164" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arrowN)" />
-  <text x="334" y="184" text-anchor="middle" font-size="11" fill="currentColor">recent conditions dry out (6-month soil moisture)</text>
   <path d="M 532 150 L 756 150" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arrowN)" />
-  <text x="644" y="140" text-anchor="middle" font-size="11" fill="currentColor">rainfall whiplash; not within a year of a plague</text>
   <path d="M 790 192 C 700 290, 280 290, 190 192" stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#arrowN)" />
-  <text x="490" y="282" text-anchor="middle" font-size="11" fill="currentColor">plague ends: the conditions behind it finish (season-end values)</text>
-  <text x="490" y="80" text-anchor="middle" font-size="11" fill="currentColor" opacity="0.7">Ruled out: low → plague (a plague builds through the medium state) and plague → medium</text>
 
   <line x1="40" y1="318" x2="940" y2="318" stroke="currentColor" stroke-opacity="0.25" />
-  <text x="50" y="342" font-size="13" font-weight="600" fill="currentColor">OBSERVATION MODEL — conditionally independent given that season's state</text>
+  <text x="50" y="342" font-size="13" font-weight="600" fill="currentColor">OBSERVATION MODEL — sub-model for each data type linked to shared process model</text>
 
   <line x1="230" y1="370" x2="730" y2="370" stroke="currentColor" stroke-width="1.1" />
   <line x1="480" y1="352" x2="480" y2="370" stroke="currentColor" stroke-width="1.1" />
@@ -763,30 +769,24 @@ season_shares <- purrr::map_dfr(seq_along(state_labels), function(k) {
   <line x1="480" y1="370" x2="480" y2="393" stroke="currentColor" stroke-width="1.1" marker-end="url(#arrowN)" />
   <line x1="730" y1="370" x2="730" y2="393" stroke="currentColor" stroke-width="1.1" marker-end="url(#arrowN)" />
 
-  <rect x="120" y="395" width="220" height="70" rx="8" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.4" />
+  <rect x="120" y="395" width="220" height="60" rx="8" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.4" />
   <text x="230" y="419" text-anchor="middle" font-size="12.5" font-weight="600" fill="currentColor">trap_count</text>
   <text x="230" y="439" text-anchor="middle" font-size="10.5" fill="currentColor">negative binomial</text>
-  <text x="230" y="456" text-anchor="middle" font-size="10.5" fill="currentColor">time of year, crop, GRDC subregion + effort</text>
 
-  <rect x="370" y="395" width="220" height="70" rx="8" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.4" />
+  <rect x="370" y="395" width="220" height="60" rx="8" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.4" />
   <text x="480" y="419" text-anchor="middle" font-size="12.5" font-weight="600" fill="currentColor">burrow_count</text>
   <text x="480" y="439" text-anchor="middle" font-size="10.5" fill="currentColor">negative binomial</text>
-  <text x="480" y="456" text-anchor="middle" font-size="10.5" fill="currentColor">time of year, crop, GPP, soil, rain + effort</text>
 
-  <rect x="620" y="395" width="220" height="70" rx="8" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.4" />
-  <text x="730" y="419" text-anchor="middle" font-size="12.5" font-weight="600" fill="currentColor">chewcard_count (+3 blocks)</text>
-  <text x="730" y="439" text-anchor="middle" font-size="10.5" fill="currentColor">beta-binomial (10 cards each)</text>
-  <text x="730" y="456" text-anchor="middle" font-size="10.5" fill="currentColor">time of year, crop stage, zone</text>
-
-  <text x="120" y="505" font-size="11" fill="currentColor" opacity="0.75">Detection terms take the same value in all three states; only each stream's intercept</text>
-  <text x="120" y="521" font-size="11" fill="currentColor" opacity="0.75">(and dispersion) differs between them. Every term of both parts is listed in the Appendix.</text>
+  <rect x="620" y="395" width="220" height="60" rx="8" fill="currentColor" fill-opacity="0.05" stroke="currentColor" stroke-opacity="0.4" />
+  <text x="730" y="419" text-anchor="middle" font-size="12.5" font-weight="600" fill="currentColor">chewcard_count</text>
+  <text x="730" y="439" text-anchor="middle" font-size="10.5" fill="currentColor">beta-binomial</text>
 </svg>
-<figcaption>The hidden low / medium / plague state forms a Markov chain across seasons (top): each estimated transition has its own covariates, set by the season's conditions. Each season's state generates up to three observation streams (bottom). Most paddock-seasons observe one or two streams, or none; the state is then carried through by the transitions. Every term is listed in the Appendix.</figcaption>
+<figcaption>The hidden low / build-up / outbreak state forms a Markov chain across seasons (top): each estimated transition has its own covariates, set by the season's conditions. Each season's state generates up to three observation streams (bottom). Most paddock-seasons observe one or two streams, or none; the state is then carried through by the transitions. Every term is listed in the Appendix.</figcaption>
 </figure>
 ```
 
 - **States and time step.** Three hidden states (low, medium, plague), one time series per paddock, one step per season; the initial distribution is the stationary one.
-- **Families.** Trap and burrow counts are negative binomial; chew cards are beta-binomial, which lets cards within a session be chewed together. The beta-binomial comes from the patched hmmTMB build pinned in `renv.lock`.
+- **Families.** Trap and burrow counts are negative binomial; chew cards are beta-binomial, which lets cards within a session be chewed together, with medium and plague sharing one chew rate and spread (cards saturate once mice build up, so they tell low from elevated). The beta-binomial comes from the patched hmmTMB build pinned in `renv.lock`.
 - **Every term** is listed in the Appendix's specification tables, read from `_targets.R`; why each was chosen, and what was tried and left out, is in `r/e_fit_plague_hmm.R`.
 
 ### Data and anchoring
@@ -814,13 +814,13 @@ Each paddock is one time series of seasons from `r min(hmm_data$year_adj)` to `r
 
 **Anchoring** fixes what is known about the hidden state, as a set of allowed states (`r/e_build_hmm_data.R`):
 
-- **Plague maps.** From hand-digitised plague extents for each mapped season since `r first_mapped_year`, a paddock-season inside a mapped extent is anchored to plague. Outside the extents, it is anchored to "low or medium" only in seasons with no plague mapped in its region (WA or the eastern states); otherwise the model estimates its state. The two seasons before a plague anchor are left unanchored, since a plague is rarely confirmed the season it begins (`r/c_anchor_plague_state.R`).
+- **Plague maps.** From hand-digitised plague extents for each mapped season since `r first_mapped_year`, a paddock-season inside an extent mapped as severe is anchored to plague. Extents mapped as moderate give no anchor: moderate activity is patchy and hard to map, so the model estimates the state there. Outside the extents, it is anchored to "low or medium" only in seasons with no plague mapped in its region (WA or the eastern states); otherwise the model estimates its state. The two seasons before a plague anchor are left unanchored, since a plague is rarely confirmed the season it begins (`r/c_anchor_plague_state.R`).
 - **High survey counts.** Trap success above `r anchor_trap_success_threshold` captures per 100 trap-nights, or more than `r anchor_burrow_threshold` active burrows per 100 m transect, rules out the low state: such a season is "medium or plague", or "medium" if the maps say it isn't plague.
 - **Low trap success.** Trap success below `r anchor_trap_low_threshold` captures per 100 trap-nights, from a session of at least `r anchor_trap_low_min_effort` trap-nights, rules out the plague state: such a season is "low or medium", or "medium" with high burrow counts. It doesn't fix the low state, since mice can be hard to trap when food is plentiful and a building-up population can trap poorly. Where it contradicts a mapped plague, the season is left unanchored. Low burrow counts aren't used, since burrows are hard to see at some times and places; nor are chew cards, which relate less reliably to density. Between the two trap thresholds, and for smaller sessions, traps don't anchor the state.
 
 ```{r}
 #| label: fig-anchor-maps
-#| fig-cap: "The hand-digitised plague extents used as anchors, one panel per mapped season."
+#| fig-cap: "The hand-digitised plague extents, one panel per mapped season. Only the severe extents are used as plague anchors."
 #| out-width: "100%"
 
 knitr::include_graphics(file.path(root_path, recent_plague_maps_map))
@@ -1014,8 +1014,10 @@ zone_slope_curves <- purrr::pmap_dfr(transitions, function(from, to, label) {
   purrr::map_dfr(zone_slope_vars(from, to), function(cv) {
     values <- seq(stats::quantile(hmm_data[[cv]], 0.05, na.rm = TRUE), stats::quantile(hmm_data[[cv]], 0.95, na.rm = TRUE), length.out = 40)
     purrr::map_dfr(zone_levels, function(zn) {
-      p <- plague_hmm$predict(what = "tpm", newdata = transition_newdata(cv, values, zone = zn))
-      tibble::tibble(transition = label, covariate = cv, ae_zone = zn, value = values, probability = p[from, to, ])
+      ## Point estimate plus 95% interval from posterior draws of the coefficients.
+      p <- predict_ci("tpm", transition_newdata(cv, values, zone = zn))
+      tibble::tibble(transition = label, covariate = cv, ae_zone = zn, value = values,
+                     probability = p$mle[from, to, ], lcl = p$lcl[from, to, ], ucl = p$ucl[from, to, ])
     })
   })
 })
@@ -1127,24 +1129,38 @@ plot_zone_slopes <- function(tr) {
   zone_average <- d |>
     group_by(covariate_label, value) |>
     summarise(probability = stats::plogis(mean(stats::qlogis(probability))), .groups = "drop")
-  ## Each zone's name at the right-hand end of its curve, spread so labels don't overlap, in place of a legend.
-  ends <- d |> group_by(covariate_label, ae_zone) |> slice_max(value, n = 1) |> ungroup()
-  average_end <- zone_average |> group_by(covariate_label) |> slice_max(value, n = 1) |> ungroup()
+  ## Each zone's colour from a set of distinct, saturated hues that stand out on the grey panel (recycled if
+  ## there are more zones than hues); named, so the end labels and the lines/ribbons share the same colours.
+  zone_names <- if (is.factor(d$ae_zone)) levels(droplevels(d$ae_zone)) else sort(unique(d$ae_zone))
+  zone_palette <- c("#1F4E9C", "#D62728", "#2CA02C", "#FF7F0E", "#7B3FA0", "#8C564B",
+                    "#E7298A", "#0F9BAE", "#7A7A00", "#E6AB02", "#4D4D4D", "#66A61E")
+  zone_cols <- setNames(rep_len(zone_palette, length(zone_names)), zone_names)
+  ## Each zone's name, and the average's, at the right-hand end of its curve, in place of a legend -- in one label
+  ## layer, so the repel spreads the average's label away from the zones' too (two layers don't see each other).
+  ends <- bind_rows(
+    d |> group_by(covariate_label, ae_zone) |> slice_max(value, n = 1) |> ungroup() |>
+      transmute(covariate_label, value, probability, label = as.character(ae_zone), label_colour = zone_cols[as.character(ae_zone)], face = "plain"),
+    zone_average |> group_by(covariate_label) |> slice_max(value, n = 1) |> ungroup() |>
+      transmute(covariate_label, value, probability, label = "Average across zones", label_colour = "black", face = "bold")
+  )
   ggplot(d, aes(value, probability, colour = ae_zone)) +
-    geom_line(linewidth = 0.6, alpha = 0.8) +
+    ## Each zone's 95% interval as a faint ribbon behind its line.
+    geom_ribbon(aes(ymin = lcl, ymax = ucl, fill = ae_zone), colour = NA, alpha = 0.08) +
+    geom_line(linewidth = 0.7, alpha = 0.9) +
     geom_line(data = zone_average, aes(value, probability), inherit.aes = FALSE, colour = "black", linewidth = 1.4) +
-    ggrepel::geom_text_repel(data = ends, aes(label = ae_zone), direction = "y", hjust = 0, nudge_x = 0.05 * diff(range(d$value)),
+    ggrepel::geom_text_repel(data = ends, aes(value, probability, label = label, colour = I(label_colour), fontface = face), inherit.aes = FALSE,
+                             direction = "y", hjust = 0, nudge_x = 0.05 * diff(range(d$value)),
                              size = 3, segment.colour = "grey75", segment.size = 0.3, min.segment.length = 0) +
-    ggrepel::geom_text_repel(data = average_end, aes(value, probability, label = "Average across zones"), inherit.aes = FALSE,
-                             direction = "y", hjust = 0, nudge_x = 0.05 * diff(range(d$value)), size = 3, fontface = "bold",
-                             segment.colour = "grey75", segment.size = 0.3, min.segment.length = 0) +
     ## One column; each panel's strip, below its x axis, is that axis's title.
     facet_wrap(~covariate_label, scales = "free_x", ncol = 1, strip.position = "bottom") +
-    scale_colour_viridis_d(option = "turbo", guide = "none") +
+    scale_colour_manual(values = zone_cols, guide = "none") +
+    scale_fill_manual(values = zone_cols, guide = "none") +
     scale_x_continuous(expand = expansion(mult = c(0.02, 0.5))) +
     scale_y_continuous(labels = scales::percent) +
     labs(x = NULL, y = paste0("Pr(", tolower(tr), ") per season")) +
-    strip_as_axis_title
+    strip_as_axis_title +
+    ## Light grey panel with no grid lines, so the coloured curves stand out.
+    theme(panel.background = element_rect(fill = "grey93", colour = NA), panel.grid = element_blank())
 }
 ## One transition's effect sizes: the transition probability at each numeric covariate's 10th and 90th percentile.
 effect_size_table <- function(tr) {
@@ -1283,7 +1299,7 @@ for (i in seq_len(nrow(transitions))) {
   }
   if (length(zone_slope_vars(from, to)) > 0) {
     child <- c(child, chunk(paste0("fig-zone-slopes-", i),
-      paste0("Pr(", tolower(tr), ") per season for the covariates whose slope varies by zone, a line per AE zone (other covariates at their median) and the average across zones in bold. A line's height is that zone's baseline (its random intercept); its steepness is the zone's own slope, pulled towards the shared slope. The other figures for this transition are drawn in ", reference_zone, ", the zone closest to the average."),
+      paste0("Pr(", tolower(tr), ") per season for the covariates whose slope varies by zone, a line per AE zone (other covariates at their median), with its 95% interval shaded, and the average across zones in bold. A line's height is that zone's baseline (its random intercept); its steepness is the zone's own slope, pulled towards the shared slope. The other figures for this transition are drawn in ", reference_zone, ", the zone closest to the average."),
       8, panel_asp(length(zone_slope_vars(from, to)), per_panel = 0.55), paste0("plot_zone_slopes(\"", tr, "\")")))
   }
   if (n_numeric > 0) {
@@ -1295,6 +1311,15 @@ for (i in seq_len(nrow(transitions))) {
              ":::", "")
   cat(knitr::knit_child(text = child, envir = environment(), quiet = TRUE), sep = "\n")
 }
+```
+
+```{r}
+#| label: save-whiplash-figure
+#| include: false
+
+## The medium -> plague zone-slope figure (rainfall whiplash by AE zone), saved for quarto_reports/annual_report.qmd.
+ggsave(file.path(root_path, "quarto_reports", "images", "whiplash_zone_slopes.png"), plot_zone_slopes("Medium → plague"),
+       width = 8, height = 8 * 0.65, dpi = 200, bg = "white")
 ```
 
 ## Outputs

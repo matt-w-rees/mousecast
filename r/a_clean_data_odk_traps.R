@@ -28,9 +28,10 @@ clean_data_odk_traps <- function(data) {
     dplyr::transmute(
 
       data_source = "odk",
+      # NSW DPIRD sessions (however "organisation" is spelt) count as
+      # Monitoring, so fall through to the catch-all.
       project = dplyr::case_when(
         tolower(organisation) == "grdc" ~ "GRDC_permit",
-        tolower(organisation) == "nsw dpird" ~ "dpird",
         TRUE ~ "CSIRO_monitoring"
       ),
       longitude,

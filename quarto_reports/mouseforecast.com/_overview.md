@@ -1,19 +1,12 @@
 + [Western Australia]{.underline}:
-  - Northern (Geraldton) region: Mouse numbers have reduced from previous seasons, but recent surveys confirm numbers remain relatively high.
-  - Sandplain (Esperance) region: Mouse numbers are expected to be moderate across more than half of the region, likely due to exceptional winter crop growth.
-  - Central and Eastern regions: Mouse numbers mostly low.
+  - Northern (Geraldton) region: The model predicts high mouse numbers this summer. Numbers have eased since earlier in the year, but conditions remain suitable for them to increase again. Recent reports of high levels of activity in this zone mean that growers should remain vigilant and be prepared to take action if required.
 
-+ [South Australia]{.underline}:
-  - Surveys have found mostly low numbers except on southern Yorke Peninsula, which detected moderate mouse activity.
-  - Despite overall low survey results, above-average winter crop growth and a recent swing from long-term dry to wet conditions (which often comes before outbreaks) point to a risk of higher numbers in coming seasons.
-  - With no recent surveys in the Far West, Upper Eyre Peninsula or around Jamestown, the model forecasts high numbers there from conditions alone, but with considerable uncertainty (shown with pale red in @fig-phase) - this estimate should be taken with a large grain of salt. 
++ [Victoria and South Australia]{.underline}:
+  - Above-average crop yields and a recent swing from long-term dry to wet conditions (which often comes before outbreaks) point to a risk of numbers building this summer, despite only low to moderate numbers found in spring surveys.
+  - We are currently receiving many reports of mouse activity post-harvest in the Mallee and Wimmera regions, supporting these predictions.
+  - The model also predicts high numbers this summer elsewhere in South Australia: Far West, Upper Eyre Peninsula and around Jamestown, however these predictions are based on conditions alone and should be verified by checking paddocks for signs of activity.
 
-+ [Victoria]{.underline}:
-  - Mallee: Mouse numbers are potentially moderate in parts of the Mallee north of Birchip, towards Swan Hill. This is likely due to good winter crop growth, and a recent swing from long-term dry to wet conditions increases the risk of numbers rising further in coming seasons.
-  - Elsewhere: Mouse numbers are expected to be low.
++ [New South Wales and Southern Queensland]{.underline}:
+  - Mouse numbers are predicted to be mostly low, with a small area of moderate numbers between Dubbo and Gunnedah.
 
-+ [New South Wales]{.underline}:
-  - Mouse numbers are mostly low, except for possible moderate numbers in parts of the Liverpool Plains (near Gunnedah) and the eastern Riverina (near Temora and Wagga Wagga).
-
-+ [Southern Queensland]{.underline}:
-  - Mouse numbers are expected to be mostly low but with patches of moderate activity throughout. Estimated patchy moderate numbers are supported by reports of mouse damage and control action occuring in some places. 
+Given these signals, we are calling for reports of mouse observations in paddocks. Please take 30 seconds to log these on our new [online survey form](https://mouse-forecast.getodk.cloud/f/pSxhfvMR8ElSL70KM52oSPSdeAgbs7x?st=vXkh0bVCMFL8MDb8X0tFALrdFMfq!2CyV3XdJpYz8Y8FsVsyiTpS1pFUYErLYgBP).

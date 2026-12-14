@@ -238,7 +238,8 @@ trap_subregion_of <- function(data, min_rows = 10) {
 #                          last year) by zone and season; 0 for a zone-season without a history row.
 #
 # Returns one row per paddock x season_year_adj, sorted by ID then season,
-# with ID/state/trap_count/burrow_count/chewcard_count plus every covariate
+# with ID/state/trap_count/burrow_count/chewcard_count (and citizen_obs, when the
+# panel carries the citizen-observation stream) plus every covariate
 # column carried through unchanged, plus crop_group_det/crop_stage_det/
 # soil_type_det, plus crop_group_trap_det/crop_stage_trap_det from the trap survey
 # (detection-covariate factors, missing crop as "not recorded").
@@ -434,6 +435,15 @@ build_hmm_data <- function(plague_state_anchors, state_filter = NULL, covariates
     ) |>
     dplyr::arrange(ID, season_year_adj)
 
+  # ae_zone/grdc_subregion levels in order of first appearance in the sorted rows: hmmTMB (2.0.0 on) orders a
+  # random effect's coefficients this way whatever the factor's own levels are, so levels(hmm_data$ae_zone)
+  # only labels coeff_re()'s rows correctly (quarto_reports/plague_model_summary.qmd) if the two agree.
+  # Has to follow the arrange() above, since the order of appearance depends on the row order.
+  hmm_data <- dplyr::mutate(hmm_data,
+    ae_zone        = factor(ae_zone, levels = unique(as.character(ae_zone))),
+    grdc_subregion = factor(grdc_subregion, levels = unique(as.character(grdc_subregion)))
+  )
+
   # Survey-count anchor: trap success (captures per 100 trap-nights) or active burrows per 100 m
   # transect above their thresholds rule out the low state.
   hmm_data <- dplyr::mutate(hmm_data,
@@ -450,6 +460,15 @@ build_hmm_data <- function(plague_state_anchors, state_filter = NULL, covariates
 
   # GRDC subregion for the trap stream's regional detection effect (trap_subregion_of() above).
   hmm_data$trap_subregion <- trap_subregion_of(hmm_data)
+
+  # Citizen-observation stream, when the panel carries it (build_survey_state_wide()'s optional third
+  # input): the reported abundance category as 1 = none or low, 2 = medium, 3 = high -- the integer
+  # coding hmmTMB's categorical family needs. None and low are merged for both sources (MouseAlert and
+  # ODK farmer reports): either way mice were scarce, and "none" from a casual look isn't evidence of
+  # absence the way an empty trap session is. NA where the paddock-season has no report.
+  if ("mouse_abundance" %in% names(hmm_data)) {
+    hmm_data$citizen_obs <- unname(c(none = 1L, low = 1L, medium = 2L, high = 3L)[as.character(hmm_data$mouse_abundance)])
+  }
 
   # Detection covariates read at the survey's own month (r/e_attach_survey_month_covs.R).
   if (!is.null(survey_month_rasters)) hmm_data <- attach_survey_month_covs(hmm_data, survey_month_rasters)

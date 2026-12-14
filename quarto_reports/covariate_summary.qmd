@@ -826,6 +826,125 @@ ggplot(cd_zone_df, aes(date, value, colour = ae_zone)) +
   theme(legend.position = "right", legend.text = element_text(size = 8), strip.text = element_text(size = 8.5))
 ```
 
+## Predictors in the forecast model {#sec-model-predictors}
+
+Every time-varying environmental covariate in the current plague model's transition formulas (`hmm_transition_model` in `_targets.R`, Section E), read from the formulas themselves, averaged over the forecast's prediction region (its grain-growing areas) within each state with recorded plague years, each as a departure from normal so they share one scale (minimum temperature as a seasonal anomaly, though the model uses its level). The transitions also use soil group, AE zone and the post-plague indicator, which don't vary from season to season and so aren't shown.
+
+```{r}
+#| label: model-predictor-series
+
+## compute_loo_anomaly_raster() turns minimum temperature's seasonal level into an anomaly, comparable with the others.
+source(file.path(r_path, "b_compute_loo_anomaly_raster.R"))
+source(file.path(r_path, "b_group_raster_layers.R"))
+
+## The model's transition formulas, recorded plague years by state, and the covariate grids not already loaded above.
+tar_load(
+  c(
+    hmm_transition_model, yearly_plague_occurrence, prediction_region_sf,
+    soil_moisture_rolling_anomaly_raster_6, soil_moisture_rolling_anomaly_raster_12, soil_moisture_rolling_anomaly_raster_36,
+    min_temp_seasonal_end_month
+  ),
+  store = store_path
+)
+
+## Every time-varying environmental covariate the transitions could use, by its hmm_data name.
+environmental_rasters <- list(
+  rain_whiplash_trough_to_peak    = rain_whiplash_trough_to_peak,
+  gpp_rolling3_anomaly            = gpp_rolling_anomaly_raster_3,
+  gpp_rolling6_anomaly            = gpp_rolling_anomaly_raster_6,
+  gpp_anomaly                     = gpp_rolling_anomaly_raster_12,
+  soil_moisture_anomaly           = soil_moisture_anomaly_raster,
+  soil_moisture_rolling6_anomaly  = soil_moisture_rolling_anomaly_raster_6,
+  soil_moisture_rolling12_anomaly = soil_moisture_rolling_anomaly_raster_12,
+  soil_moisture_rolling36_anomaly = soil_moisture_rolling_anomaly_raster_36,
+  min_temp                        = min_temp_seasonal_end_month,
+  min_temp_cold_days12            = min_temp_cold_days12_raster
+)
+
+## Readable names (every series is shown as a departure from normal, in standard deviations).
+environmental_labels <- c(
+  rain_whiplash_trough_to_peak    = "Rainfall whiplash",
+  gpp_rolling3_anomaly            = "GPP anomaly, 3-month",
+  gpp_rolling6_anomaly            = "GPP anomaly, 6-month",
+  gpp_anomaly                     = "GPP anomaly, 12-month",
+  soil_moisture_anomaly           = "Soil moisture anomaly, season end",
+  soil_moisture_rolling6_anomaly  = "Soil moisture anomaly, 6-month",
+  soil_moisture_rolling12_anomaly = "Soil moisture anomaly, 12-month",
+  soil_moisture_rolling36_anomaly = "Soil moisture anomaly, 36-month",
+  min_temp                        = "Minimum temperature anomaly, seasonal",
+  min_temp_cold_days12            = "Cold nights, last 12 months"
+)
+
+## The covariates in the current transition formulas: every variable named in any term ("_scaled" copies read as
+## their original covariate), kept where it is a time-varying environmental one.
+formula_vars <- unique(sub("_scaled$", "", unlist(lapply(unlist(hmm_transition_model), function(term) all.vars(str2lang(term))))))
+model_predictors <- intersect(names(environmental_rasters), formula_vars)
+
+## The four states with recorded plague years, as named in the state outlines and in the plague record.
+plague_states <- c(NSW = "New South Wales", QLD = "Queensland", SA = "South Australia", VIC = "Victoria")
+state_polygons <- aus_shp |>
+  dplyr::filter(ST_NAME %in% names(plague_states)) |>
+  dplyr::mutate(state = unname(plague_states[ST_NAME]))
+
+## The forecast's prediction region (fitted AE zones cut to cropping land, plus 25 km around surveyed paddocks) as a
+## mask on the covariate grid, so every predictor is averaged over the same grain-growing cells -- the rasters
+## themselves cover different areas (GPP only the download region, the others all land in the grid's extent).
+## A raster mask rather than a polygon clip, as in plague_model_summary.qmd (the region's geometry fails under s2).
+region_mask <- terra::rasterize(terra::vect(prediction_region_sf), rain_whiplash_trough_to_peak[[1]])
+
+## Each predictor's mean over the prediction region within each state, at every layer (season, or month for
+## rainfall whiplash), from the start of the plague record.
+predictor_series <- purrr::map_dfr(model_predictors, function(v) {
+  rast <- terra::mask(environmental_rasters[[v]], region_mask)
+  ## Minimum temperature enters the model as a level, which swings with the seasons; shown here as each season's
+  ## departure from the same season in every other year (season-end layers, so one calendar month per season).
+  if (v == "min_temp") rast <- compute_loo_anomaly_raster(rast)
+  means <- terra::extract(rast, terra::vect(state_polygons), fun = "mean", na.rm = TRUE, ID = FALSE)
+  tibble::tibble(
+    predictor = v,
+    state     = rep(state_polygons$state, times = terra::nlyr(rast)),
+    date      = rep(raster_layer_dates(rast), each = nrow(state_polygons)),
+    value     = as.numeric(as.matrix(means))
+  )
+}) |>
+  dplyr::filter(!is.na(value), date >= as.Date("1983-01-01")) |>
+  dplyr::mutate(predictor = factor(environmental_labels[predictor], levels = environmental_labels[model_predictors]))
+
+## Recorded plague years per state (a non-empty cell marks a plague year), over the same period.
+plague_years <- yearly_plague_occurrence |>
+  dplyr::rename(year = 1) |>
+  tidyr::pivot_longer(-year, names_to = "state", values_to = "flag") |>
+  dplyr::filter(!is.na(flag), year >= 1983)
+```
+
+```{r}
+#| label: fig-model-predictors
+#| fig-width: 10
+#| fig-asp: 0.9
+#| fig-cap: "Every time-varying environmental predictor in the current forecast model's transitions, averaged over the forecast's prediction region (its grain-growing areas) within each state, with recorded plague years shaded grey. Each is a departure from normal in standard deviations (minimum temperature as a seasonal anomaly, though the model uses its level); rainfall whiplash is monthly, the others seasonal."
+
+## One colour per predictor (Okabe-Ito, distinguishable in colour-vision deficiency).
+predictor_colours <- setNames(c("#0072B2", "#009E73", "#D55E00", "#CC79A7", "#E69F00", "#56B4E9", "#000000", "#F0E442", "#999999", "#882255")[seq_along(model_predictors)],
+                              levels(predictor_series$predictor))
+
+ggplot(predictor_series, aes(date, value, colour = predictor)) +
+  ## recorded plague years (each band runs to the next 1 January, so back-to-back plague years join up)
+  geom_rect(data = plague_years, aes(xmin = as.Date(paste0(year, "-01-01")), xmax = as.Date(paste0(year + 1, "-01-01")), ymin = -Inf, ymax = Inf),
+            inherit.aes = FALSE, fill = "grey88") +
+  ## zero: each place's normal
+  geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.3) +
+  geom_line(linewidth = 0.35, alpha = 0.85) +
+  ## one panel per state, sharing the y scale (every series is in standard deviations)
+  facet_wrap(~ state, ncol = 1) +
+  scale_colour_manual(values = predictor_colours, name = NULL) +
+  ## ticks on round years (1985, 1990, ...)
+  scale_x_date(breaks = seq(as.Date("1985-01-01"), max(predictor_series$date), by = "5 years"), date_labels = "%Y", expand = expansion(mult = 0.01)) +
+  labs(x = NULL, y = "Departure from normal (standard deviations)") +
+  guides(colour = guide_legend(nrow = 2, override.aes = list(linewidth = 1.2))) +
+  theme_minimal(base_size = 10) +
+  theme(legend.position = "top", panel.grid.minor = element_blank(), strip.text = element_text(face = "bold", hjust = 0))
+```
+
 ## Attaching to the seasonal model {#sec-attach}
 
 Every covariate above is ultimately read onto `paddock_season_grid` (one row per paddock x season) via one of two matching strategies, depending on how often each covariate actually produces a new value:

@@ -20,9 +20,12 @@
 #                       not-plague anchor that season; "region": only paddocks in the same region
 #                       as the mapped plague -- WA or the eastern states (west/east of 129 E)
 #   drop_summer_maps   TRUE: no plague anchors from Summer maps, see decision (6) below
-#   drop_map_seasons   character vector of "<Season> <YYYY> <STATE>" (e.g. "Spring 2021 NSW"):
-#                       mapped plague seasons whose plague anchors are dropped in that state, see
-#                       decision (7) below
+#   drop_map_seasons   character vector of "<Season> <YYYY> <STATE>" (e.g. "Spring 2021 NSW") or
+#                       "<Season> <YYYY> <GRDC subregion>" (e.g. "Winter 2026 Kwinana West"):
+#                       mapped plague seasons whose plague anchors are dropped in that state or
+#                       subregion, see decisions (7) and (9) below
+#   plague_severities  severities whose mapped extents give plague anchors (e.g. "severe"); NULL
+#                       (default) keeps every severity, see decision (8) below
 #
 # Rule, decided directly with the project owner (2026-09) rather than re-derived from first
 # principles (unlike the (a)+(b) rule's own iterative history) -- see chat for the 3 explicit calls
@@ -34,7 +37,7 @@
 #      plausibility, pseudo-residuals, per CLAUDE.md) -- treat plague_hmm's next live re-fit under
 #      this rule as the first real check, not this function's own correctness.
 #   2) ALL THREE severities (minor/moderate/severe) count as plague evidence for a paddock inside a
-#      mapped polygon -- not just moderate+severe or severe-only.
+#      mapped polygon -- not just moderate+severe or severe-only. Superseded by decision (8).
 #   3) CENSUS WINDOW (revised 2026-09 with the project owner): every paddock-season from
 #      census_start (default Summer 2013) up to the latest season recent_plague_maps covers anchors
 #      to plague_state = 1 (non-plague) unless it falls inside a polygon mapped for that exact
@@ -85,6 +88,33 @@
 #        SA 2021 (Summer to Spring)  surveys mixed; MouseAlert mostly low to medium (2 of 26 high).
 #      The drops run after the backward un-anchoring below, so the seasons before a dropped anchor
 #      stay unanchored as they were.
+#   8) SEVERE EXTENTS ONLY (2026-12-08, decided with the project owner): with plague_severities =
+#      "severe" (as _targets.R uses), only paddocks inside a severe extent keep their plague anchor;
+#      those inside a moderate extent alone are left unanchored (NA, not not-plague), as for
+#      decisions (6) and (7). Moderate activity is patchy and hard to map: inside moderate extents
+#      8% of surveyed paddocks were high and 26% of citizen reports were high, against 19% and 47%
+#      inside severe extents (12% of reports high where no plague was mapped) --
+#      tmp/plague_anchor_proposal.qmd. Tested against all severities: plague anchors in the model
+#      data fell from 1,529 to 695 paddock-seasons; the plague state sharpened (mean trap success
+#      33 to 43 per 100 trap-nights; 11% to 7% of paddock-seasons) while the medium state kept its
+#      level (20 to 23; 16% to 20%); pre-2013 one-season-ahead onset AUC 0.767 vs 0.751 (within the
+#      intervals). Anchoring moderate extents as "medium or plague" instead scored higher (0.80)
+#      but turned the medium state into a mild default (48% of paddock-seasons), so was rejected.
+#      Known cost: Winter 2017, Winter and Spring 2020 and Winter 2022, and all of WA Eastern, have
+#      moderate extents only and so no plague anchors; the forecast map's plague calls in WA
+#      Central and Eastern dropped away under this rule. Like (7), this runs after the backward
+#      un-anchoring, so the seasons before a moderate extent stay unanchored. The zone plague
+#      history (r/e_build_zone_plague_history.R) reads these same anchors, so only a severe extent
+#      makes a zone count as in plague, or as post-plague afterwards (decided with the project
+#      owner, 2026-12-08; the figures above are from a test that still counted moderate extents
+#      there).
+#   9) WINTER 2026 KWINANA WEST (2026-12-11, decided with the project owner): its severe extent's
+#      plague anchors are dropped, as for decision (7): 7 of its 8 surveyed paddocks were low, with
+#      no citizen reports, and baiting could explain the low counts. The same review repeated the
+#      checks behind (7) and (8) without CSIRO staff's own surveys re-logged in MouseAlert (since
+#      dropped, r/a_clean_data_mouse_alert.R): both stand. Most of the report counts listed under
+#      (7) were those duplicates, so those drops rest on the surveys; high reports are 57% of the
+#      reports in severe extents, 35% in moderate ones and 20% where no plague was mapped.
 #
 # No multi-season FORWARD persistence/propagation (unlike the old rule's propagate_seasons): the
 # old rule's propagation was anchored to a real, documented signal (yearly_plague_occurrence.csv's
@@ -122,7 +152,8 @@
 anchor_plague_state <- function(survey_state_wide, recent_plague_maps, census_start = "Summer 2013",
                                 lookback_seasons = 2, map_season_absence = TRUE,
                                 map_season_scope = c("national", "region"),
-                                drop_summer_maps = FALSE, drop_map_seasons = NULL) {
+                                drop_summer_maps = FALSE, drop_map_seasons = NULL,
+                                plague_severities = NULL) {
 
   map_season_scope <- match.arg(map_season_scope)
 
@@ -165,7 +196,16 @@ anchor_plague_state <- function(survey_state_wide, recent_plague_maps, census_st
     function(poly_idx, season, year_adj) any(poly_season[poly_idx] == season & poly_year[poly_idx] == year_adj)
   )
 
-  anchored <- tibble::tibble(.row_id = candidate_points$.row_id, plague_state = ifelse(is_inside, 2L, 1L))
+  # Decision (8): whether any of the point's own-season polygons has one of the severities that anchor
+  # plague (every severity when plague_severities is NULL).
+  poly_anchors <- if (is.null(plague_severities)) rep(TRUE, nrow(recent_plague_maps)) else recent_plague_maps$severity %in% plague_severities
+  is_inside_anchoring <- purrr::pmap_lgl(
+    list(intersecting_polys, candidate_points$season, candidate_points$year_adj),
+    function(poly_idx, season, year_adj) any(poly_season[poly_idx] == season & poly_year[poly_idx] == year_adj & poly_anchors[poly_idx])
+  )
+
+  anchored <- tibble::tibble(.row_id = candidate_points$.row_id, plague_state = ifelse(is_inside, 2L, 1L),
+                             .inside_anchoring = is_inside_anchoring)
 
   # Decision (4): in a season with a plague mapped anywhere, not-plague anchors are left unanchored.
   # With map_season_scope = "region", a season is "mapped" only within the region (WA or the
@@ -206,11 +246,15 @@ anchor_plague_state <- function(survey_state_wide, recent_plague_maps, census_st
     result$plague_state[result$plague_state %in% 2L & result$season == "Summer"] <- NA_integer_
   }
 
-  # Decision (7): plague anchors in the listed state-seasons left unanchored.
+  # Decisions (7) and (9): plague anchors in the listed state-seasons or subregion-seasons left unanchored.
   if (length(drop_map_seasons) > 0) {
-    dropped <- paste(result$season, result$year_adj, result$state) %in% drop_map_seasons
+    dropped <- paste(result$season, result$year_adj, result$state) %in% drop_map_seasons |
+      paste(result$season, result$year_adj, result$grdc_subregion) %in% drop_map_seasons
     result$plague_state[result$plague_state %in% 2L & dropped] <- NA_integer_
   }
 
-  dplyr::select(result, -.row_id, -quarter, -.in_lookback)
+  # Decision (8): plague anchors inside extents of other severities alone left unanchored.
+  result$plague_state[result$plague_state %in% 2L & !(result$.inside_anchoring %in% TRUE)] <- NA_integer_
+
+  dplyr::select(result, -.row_id, -quarter, -.in_lookback, -.inside_anchoring)
 }

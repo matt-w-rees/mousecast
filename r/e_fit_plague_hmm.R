@@ -916,7 +916,8 @@ observation_fixpar <- function(row_names, data, stream_key, state_specific_terms
 #     Sichel) aren't available in hmmTMB; the chew-card report's (beta-binomial) now is -- Stage 5.
 #   Stage 5, ADOPTED: chew cards as beta-binomial (chewcard_dist = "betabinom"), the chew-card
 #     report's recommended family, via a patched hmmTMB (github.com/matt-w-rees/hmmTMB, branch
-#     betabinom-dev: hmmTMB's development version plus the family, pinned in renv.lock). The
+#     betabinom-v2: hmmTMB 2.0.0 plus the family, pinned in renv.lock; betabinom-dev is the same
+#     family on the pre-2.0.0 development version, giving the same fit). The
 #     development version also corrects AIC/edf for fixpar-tied coefficients, which CRAN 1.1.2 counted
 #     once per tied copy (~520 vs 355 edf here; likelihoods and estimates identical). Overdispersion
 #     sigma's intercept is tied across the four blocks but free per state. Converges cleanly; AIC 27495
@@ -1191,6 +1192,12 @@ observation_fixpar <- function(row_names, data, stream_key, state_specific_terms
 #       zone's plague ends. The Mallee slope recovered to 1.41 (shared slope 2.51); WA Sandplain's fell to
 #       ~0. The window (4 seasons) was set by looking at the same Mallee records the hindcast scores, so the
 #       skill gain is partly in-sample.
+#       Coefficient FIXED at -10 (2026-11-12, fixed_transition_coef in _targets.R): almost no medium -> plague
+#       transitions fall in post-plague seasons, so the estimate has no finite optimum and kept drifting
+#       (-10.7, then -11.8 on 2026-11-02, then ~-12.2). That left every fit formally unconverged and, once
+#       past fit_plague_hmm_subprocess()'s max_hid_coef = 12, rejected: no valid fit in 9 attempts. At -10,
+#       Pr(medium -> plague) is effectively 0 in a post-plague season either way, so the model's meaning is
+#       unchanged; fixing it makes that rule an explicit assumption rather than an estimate.
 #     - One yearly detection curve for both cropping systems (cropping_system + harmonics, no interaction;
 #       2026-10-12), NOT ADOPTED: -loglik 44.3 worse (12034.5 vs 11990.2) for 12 fewer coefficients, skill
 #       0.746 vs 0.749; state estimates almost unchanged (Pr(medium) correlation 0.994-0.995, most likely state
@@ -1280,12 +1287,45 @@ observation_fixpar <- function(row_names, data, stream_key, state_specific_terms
 # predictive check and quarto_reports/chewcard_count_exploration.qmd (binomial can't represent chewed
 # cards clustering within a session). Use randomised_pseudores(), not $pseudores(), for any future check.
 #
+# CITIZEN-OBSERVATION STREAM (optional): observation_model$citizen_obs fits hmm_data's citizen_obs column
+# (r/e_build_hmm_data.R: MouseAlert and ODK farmer reports as 1 = none or low, 2 = medium, 3 = high) as a
+# fifth conditionally-independent stream with hmmTMB's categorical family ("cat"). Its parameters are
+# p2 and p3, the probabilities of a medium and a high report (low is the remainder), each with its own
+# value in every hidden state. The family doesn't know the categories are ordered, so check the fitted
+# probabilities rise sensibly from the low to the plague state. No explicit down-weighting: a stream
+# that tracks the state poorly gets similar probabilities in every state and so carries little weight.
+#
+# Later transition tests:
+#   Rainfall whiplash's end point on medium -> plague, tested (2026-12-08) and REJECTED. Prompted by the
+#     forecast's plague call near Ceduna: whiplash there was 2.8 (record high for those cells), but as a
+#     drought breaking (30-month rainfall anomaly -2.0 in May 2025) to modestly wet (+0.8), where the same
+#     score in 1993 was a swing from about normal (-0.3) to very wet (+2.6). Whiplash is the current anomaly
+#     minus its lowest value in the 12-month window, so it can't tell the two apart. Variants, all on the
+#     severe-only anchors, against the pipeline's one-season-ahead skill of 0.768 (NSW .79, QLD .64, SA .83,
+#     VIC .83); Ceduna's chance of plague next season in brackets (pipeline 67%):
+#       whiplash + the current 30-month anomaly: 0.709 (NSW .64) [82%]. The anomaly came out negative (-3.0)
+#         and the whiplash slope rose from 2.5 to 4.7 -- the two terms share the end point and partly cancel,
+#         leaving more weight on the trough.
+#       dry depth + wet height + their interaction (each side measured from average rainfall, no zone
+#         slopes): 0.688 (NSW .60, SA .74) [86%]. All positive (dry depth 2.2, wet height 0.6, interaction
+#         2.1), so a whiplash-type effect in sample, carried mostly by the drought side; skill in the
+#         anchored era rose to 0.94 while the pre-2013 skill fell -- overfit to the few mapped onsets.
+#       whiplash only where the swing crosses average rainfall: 0.585 (NSW .47) [53%]; fixed slope -5.1
+#         with the zone slopes compensating.
+#       dry depth x wet height as one covariate with zone slopes: no valid fit in 9 attempts (transition
+#         coefficients near 17).
+#       reference, whiplash with one fixed slope and no zone slopes: 0.760 [71%] -- the zone slopes add little.
+#     So the fitted evidence is that a broken drought is the signal, not how wet it ends up: the Ceduna call
+#     is the model as fitted, at a whiplash value under 1% of fitted rows exceed and with no surveyed paddock
+#     within 200 km. Left as it is; handled in how the forecast is presented instead. Variants in
+#     tmp/whiplash_*_test/.
+#
 # Arguments:
 #   hmm_data              build_hmm_data()'s output (r/e_build_hmm_data.R), holding every column the
 #                         formulas name; its attr(, "covariate_scaling") is copied onto the fitted model
 #   observation_model     the observation model, as set in _targets.R (hmm_observation_model): a named
-#                         list per stream -- trap_count, burrow_count and chewcard (applied to all four
-#                         chew-card blocks) -- each with a hmmTMB family, a vector of terms per
+#                         list per stream -- trap_count, burrow_count, chewcard (applied to all four
+#                         chew-card blocks) and optionally citizen_obs -- each with a hmmTMB family, a vector of terms per
 #                         parameter (e.g. mean = c("season", "offset(log_trap_effort)"), shape = "1"),
 #                         and optionally state_specific: covariates estimated separately in each state
 #                         (every other covariate is tied across states as a detection effect -- see
@@ -1307,6 +1347,10 @@ observation_fixpar <- function(row_names, data, stream_key, state_specific_terms
 #                         starting values (default 0: none). fit_plague_hmm_subprocess() uses it on
 #                         retries, so a failed attempt isn't repeated from the exact same starting
 #                         point -- with init given, every retry otherwise starts identically.
+#   fixed_transition_coef optional named vector of transition coefficients held at a set value instead
+#                         of estimated, named as in hmmTMB's coeff_fe() (e.g. c("S2>S3.post_plague" = -10)),
+#                         for a term whose estimate has no finite optimum (default NULL: none). Not
+#                         jittered, and excluded from fit_plague_hmm_subprocess()'s coefficient-size check.
 #   map_stream            TRUE: also fit hmm_data's plague_map column (1 inside a mapped plague
 #                         extent, 0 outside, NA where not used) as a binomial(1) stream with a
 #                         probability per state -- the plague maps as noisy evidence (default FALSE)
@@ -1317,7 +1361,8 @@ observation_fixpar <- function(row_names, data, stream_key, state_specific_terms
 # Returns the fitted HMM object (hmmTMB::HMM, already $fit()-ed), with the model data's scaling
 # constants as attr(, "covariate_scaling") (r/e_scale_covariates.R) for predictions.
 
-fit_plague_hmm <- function(hmm_data, observation_model, transition_model, gam_args = NULL, init = NULL, start_jitter = 0, map_stream = FALSE, map_false_positive = NULL) {
+fit_plague_hmm <- function(hmm_data, observation_model, transition_model, gam_args = NULL, init = NULL, start_jitter = 0, map_stream = FALSE, map_false_positive = NULL,
+                           fixed_transition_coef = NULL) {
 
   # Transition formulas, "." on the diagonal (the reference). Two states: entering plague [1, 2] and
   # leaving plague [2, 1] (transition_model$enter / $leave). More states: one "i>j" element per
@@ -1351,10 +1396,21 @@ fit_plague_hmm <- function(hmm_data, observation_model, transition_model, gam_ar
     initial_state = "stationary"
   )
   # Ruled-out transitions fixed at a logit-scale intercept of -15 (probability about 3e-7).
-  if (length(ruled_out) > 0) {
-    hid$update_fixpar(list(hid = stats::setNames(rep(NA, length(ruled_out)), ruled_out)))
+  fixed_hid <- stats::setNames(rep(-15, length(ruled_out)), ruled_out)
+  # Plus any transition coefficients held at a set value (fixed_transition_coef).
+  if (length(fixed_transition_coef) > 0) {
+    # Each name must match a coefficient in the transition formulas, or the fix would silently do nothing.
+    unknown <- setdiff(names(fixed_transition_coef), rownames(hid$coeff_fe()))
+    if (length(unknown) > 0) {
+      stop("fit_plague_hmm(): fixed_transition_coef names not in the transition model: ", paste(unknown, collapse = ", "))
+    }
+    fixed_hid <- c(fixed_hid, fixed_transition_coef)
+  }
+  # One fixpar call for all of them (NA: not estimated), then seed each at its value.
+  if (length(fixed_hid) > 0) {
+    hid$update_fixpar(list(hid = stats::setNames(rep(NA, length(fixed_hid)), names(fixed_hid))))
     hid_coeff <- hid$coeff_fe()
-    hid_coeff[ruled_out, 1] <- -15
+    hid_coeff[names(fixed_hid), 1] <- fixed_hid
     hid$update_coeff_fe(hid_coeff[, 1])
   }
 
@@ -1364,6 +1420,7 @@ fit_plague_hmm <- function(hmm_data, observation_model, transition_model, gam_ar
   chewcard_streams <- c("chewcard_count", "chewcard_block2", "chewcard_block3", "chewcard_block4")
   stream_key <- c(trap_count = "trap_count", burrow_count = "burrow_count",
                   stats::setNames(rep("chewcard", length(chewcard_streams)), chewcard_streams),
+                  citizen_obs = "citizen_obs",
                   plague_map = "plague_map")
   streams <- names(stream_key)[stream_key %in% names(observation_model)]
 
@@ -1437,6 +1494,18 @@ fit_plague_hmm <- function(hmm_data, observation_model, transition_model, gam_ar
   par <- c(count_par[intersect(names(count_par), streams)],
            stats::setNames(rep(list(chewcard_par), length(chewcard_streams)), chewcard_streams))
 
+  # Optional citizen-observation stream (see the header): a three-category report, as hmmTMB's
+  # categorical family with p2 = Pr(medium) and p3 = Pr(high) in each state.
+  if ("citizen_obs" %in% streams) {
+    if (observation_model$citizen_obs$family != "cat" || !setequal(param_names(observation_model$citizen_obs), c("p2", "p3"))) {
+      stop("fit_plague_hmm(): citizen_obs must be family \"cat\" with parameters p2 and p3 (three report categories).")
+    }
+    # Starting values rising with the state: mostly low reports in the low state, mostly high in plague.
+    citizen_start <- list(`2` = list(p2 = c(0.25, 0.3), p3 = c(0.1, 0.6)),
+                          `3` = list(p2 = c(0.25, 0.45, 0.3), p3 = c(0.05, 0.25, 0.6)))[[as.character(n_states)]]
+    par$citizen_obs <- citizen_start
+  }
+
   # Optional plague-map stream (map_stream = TRUE): hmm_data's plague_map column, 1 inside a mapped
   # plague extent and 0 outside (NA where not used), as a binomial(1) observation whose probability
   # is estimated in each state -- the maps as noisy evidence rather than fixed states.
@@ -1503,10 +1572,10 @@ fit_plague_hmm <- function(hmm_data, observation_model, transition_model, gam_ar
   # Starting values from a previous fit when init is given (see the init argument above).
   hmm <- if (is.null(init)) hmmTMB::HMM$new(obs = obs, hid = hid) else hmmTMB::HMM$new(obs = obs, hid = hid, init = init)
   # Optional jitter on the free transition coefficients' starting values (see the start_jitter argument);
-  # ruled-out transitions stay fixed.
+  # ruled-out transitions and fixed_transition_coef stay at their set values.
   if (start_jitter > 0) {
     hid_coeff <- hmm$hid()$coeff_fe()
-    free <- !(rownames(hid_coeff) %in% ruled_out)
+    free <- !(rownames(hid_coeff) %in% names(fixed_hid))
     hid_coeff[free, 1] <- hid_coeff[free, 1] + stats::rnorm(sum(free), 0, start_jitter)
     hmm$hid()$update_coeff_fe(hid_coeff[, 1])
   }

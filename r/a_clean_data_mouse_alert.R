@@ -7,8 +7,20 @@
 # used by the other datasets wherever a meaningful mapping exists.
 #
 # The CSV export from FeralScan is UTF-16LE encoded with no BOM.
+#
+# Reports submitted from a CSIRO email address are dropped: CSIRO staff logged many of this project's own
+# surveys in MouseAlert as well, so keeping them would count those surveys twice. Nearly all the reports
+# sharing a paddock and season with one of our surveys are theirs (425 of 433, 2026-12), and FeralScan's own
+# "externally sourced" filter doesn't remove them.
+#
+# Arguments:
+#   path                  path to the FeralScan CSV export
+#   exclude_email_domain  reports from this email domain (or a subdomain) are dropped (default "csiro.au");
+#                         NULL keeps every report. A report with no email is kept.
+#
+# Returns one row per report (duplicates merged), in the common survey schema.
 
-clean_data_mouse_alert <- function(path) {
+clean_data_mouse_alert <- function(path, exclude_email_domain = "csiro.au") {
 
   # --- 1. Read UTF-16LE file -----------------------------------------------
   raw <- read.csv(path, fileEncoding = "UTF-16LE", check.names = FALSE,
@@ -20,6 +32,15 @@ clean_data_mouse_alert <- function(path) {
     MouseAbundanceNotAssessed != "True" | is.na(MouseAbundanceNotAssessed),
     !is.na(MouseAbundance)
   )
+
+  # Drop our own staff's reports (see header).
+  if (!is.null(exclude_email_domain)) {
+    # The part of the address after the "@", or a subdomain of it; fixed dots, case ignored.
+    domain_pattern <- paste0("[@.]", gsub(".", "\\.", exclude_email_domain, fixed = TRUE), "$")
+    is_staff <- grepl(domain_pattern, trimws(raw$UserEmail), ignore.case = TRUE)
+    message("clean_data_mouse_alert(): dropping ", sum(is_staff), " of ", nrow(raw), " report(s) from ", exclude_email_domain, " email addresses.")
+    raw <- raw[!is_staff, ]
+  }
 
   # --- 3. Standardise mouse abundance to a short ordered category ----------
   # Full labels from FeralScan are verbose; strip to the leading word.

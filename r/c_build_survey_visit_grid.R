@@ -30,8 +30,12 @@
 #   data          one element of data_list_clean_paddocks ($traps or $rapid)
 #                 -- already paddock-matched, with time variables attached
 #                 (r/a_attach_time_variables.R)
-#   survey_type   "traps" or "rapid" -- selects which effort/response columns
-#                 to carry through
+#   survey_type   "traps", "rapid" or "observations" -- selects which
+#                 effort/response columns to carry through. "observations" is
+#                 the citizen data (MouseAlert and ODK farmer reports): each
+#                 report is a visit, carrying its abundance category
+#                 (mouse_abundance), which source it came from (data_source)
+#                 and its report ID (observation_id)
 #   first_year    earliest year_adj to include -- bounds the panel to when
 #                 structured surveys realistically begin, independent of the
 #                 covariates' own 1980+ range (needed there for rolling-
@@ -40,9 +44,9 @@
 # Returns one row per paddock x season_year_adj x visit -- see the final
 # select() below for the exact columns kept.
 
-build_survey_visit_grid <- function(data, survey_type = c("traps", "rapid"), first_year = 2009) {
+build_survey_visit_grid <- function(data, survey_type = c("traps", "rapid", "observations"), first_year = 2009) {
 
-  # Only "traps"/"rapid" accepted -- errors loudly on a typo rather than
+  # Only "traps"/"rapid"/"observations" accepted -- errors loudly on a typo rather than
   # silently returning an empty response_cols below.
   survey_type <- match.arg(survey_type)
 
@@ -56,8 +60,12 @@ build_survey_visit_grid <- function(data, survey_type = c("traps", "rapid"), fir
               "chewcards_deployed", "chewcards_detected", "chewcards_detected_first10",
               "chewcards_deployed_block2", "chewcards_deployed_block3", "chewcards_deployed_block4",
               "chewcards_detected_block2", "chewcards_detected_block3", "chewcards_detected_block4",
-              "chewcards_any_detected")
+              "chewcards_any_detected"),
+    observations = c("mouse_abundance", "data_source", "observation_id")
   )
+
+  # Citizen observations record no crop group; an all-NA column keeps the shared select() below valid.
+  if (!"crop_group" %in% names(data)) data$crop_group <- NA_character_
 
   # ---- 1. Traps only: collapse night-grain rows to one row per session ----
   # data_traps is one row per trap-check night (survey_night 1/2/3...; see

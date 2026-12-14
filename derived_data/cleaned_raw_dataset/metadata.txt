@@ -1,7 +1,7 @@
 ================================================================================
 METADATA DOCUMENTATION: Mouse Monitoring Data
 ================================================================================
-Generated: 2026-10-14 15:09:03
+Generated: 2026-12-11 15:33:07
 
 ORGANIZATION: CSIRO, Health & Biosecurity, Rodent Management team
 
@@ -42,7 +42,7 @@ data_source
 project
   Description: Project under which the survey was conducted -- finer-grained than data_source (e.g. distinguishes the two ms_access databases)
   Type:        Character
-  Values:      CSIRO_monitoring, CSIRO_ecology, mouse_alert, dpird, walpeup_longterm, roseworthy_longterm, coleambally_longterm, qld_longterm
+  Values:      CSIRO_monitoring, CSIRO_ecology, mouse_alert, GRDC_permit, walpeup_longterm, roseworthy_longterm, coleambally_longterm, qld_longterm
   Source:      Set during data ingestion
 
 longitude
@@ -87,6 +87,12 @@ bait_history
   Values:      yes, no, unknown
   Source:      Field data
 
+bait_dosage
+  Description: Rodenticide bait dosage applied (if baiting occurred)
+  Type:        Numeric
+  Values:      kg/ha or NA if no baiting
+  Source:      Field data
+
 survey_date
   Description: Date the survey was conducted
   Type:        Date
@@ -127,7 +133,7 @@ paddock_id
   Description: ePaddock polygon ID matched to the survey GPS point
   Type:        Integer
   Values:      Polygon ID from ePaddocks v3 dataset; NA if unmatched
-  Source:      Spatial join in match_surveys_to_paddocks(); hand-drawn paddocks have IDs >= 9000000
+  Source:      Spatial join in match_surveys_to_paddocks(); DAS gap-fill paddocks (Mallee ePaddock gaps) have IDs 8000001-8999999 and hand-drawn paddocks IDs >= 9000000
 
 ae_zone
   Description: GRDC agro-ecological zone covering the paddock polygon
@@ -189,7 +195,7 @@ Generally two paddocks (subsites) per farm are surveyed over 3 nights.
 36 traps are deployed in a 10 m-spacing grid; animals are marked with ear punches.
 
 DATA STRUCTURE:
-  Number of rows: 3350
+  Number of rows: 3435
   Number of columns: 45
 
 UNIQUE VARIABLES (specific to traps dataset):
@@ -224,12 +230,6 @@ session_length_days
   Type:        Integer
   Values:      Typically 1-5
   Source:      session_end_date - session_start_date + 1
-
-bait_dosage
-  Description: Rodenticide bait dosage applied (if baiting occurred)
-  Type:        Numeric
-  Values:      kg/ha or NA if no baiting
-  Source:      Field data
 
 trap_type
   Description: Type of live trap used
@@ -329,7 +329,7 @@ Chewcards: oil-soaked paper cards (10x10 cm) are pegged to the ground and checke
 Not conducted when ground cover is too dense to detect burrows or survey safely.
 
 DATA STRUCTURE:
-  Number of rows: 4090
+  Number of rows: 4176
   Number of columns: 92
 
 UNIQUE VARIABLES (specific to rapid dataset):
@@ -363,12 +363,6 @@ ground_cover
   Description: Ground cover recorded in field (raw ODK field)
   Type:        Numeric or Character
   Values:      0-100 (percent) or qualitative category depending on data source
-  Source:      Field data
-
-bait_dosage
-  Description: Rodenticide bait dosage applied (if baiting occurred)
-  Type:        Numeric
-  Values:      kg/ha or NA if no baiting
   Source:      Field data
 
 comments
@@ -462,20 +456,20 @@ structured survey with a fixed method or effort measure. Considered less
 reliable than the traps/rapid datasets and weighted accordingly downstream.
 
 DATA STRUCTURE:
-  Number of rows: 1391
-  Number of columns: 30
+  Number of rows: 918
+  Number of columns: 34
 
 UNIQUE VARIABLES (specific to observations dataset):
 ----------------------------------------------------------------------------
 
 observation_id
-  Description: FeralScan/MouseAlert record ID; a comma-separated list if multiple raw submissions were merged into this row (see clean_data_mouse_alert())
+  Description: FeralScan/MouseAlert record ID (a comma-separated list if multiple raw submissions were merged into this row, see clean_data_mouse_alert()), or the ODK submission ID for a farmer report (shared by every paddock row of that report)
   Type:        Character
   Values:      FeralScan-assigned numeric IDs
   Source:      Field data from FeralScan export
 
 mouse_abundance
-  Description: Citizen-reported ordinal mouse abundance category -- the core MouseAlert response variable
+  Description: Citizen-reported ordinal mouse abundance category -- the response variable of both citizen sources (MouseAlert and ODK farmer reports, told apart by data_source)
   Type:        Ordered factor
   Values:      none < low < medium < high
   Source:      Standardized from FeralScan's verbose MouseAbundance labels in clean_data_mouse_alert()
@@ -498,6 +492,24 @@ observer_name
   Values:      Free text; NA if not provided
   Source:      Field data from FeralScan export
 
+observation_method
+  Description: ODK farmer reports only: how mice were observed (one or more options; not asked when none were seen)
+  Type:        Character
+  Values:      Space-separated: indirect_signs, crop_damage, direct_obs, other; NA for MouseAlert
+  Source:      Field data from the ODK 'Report Mouse Activity' form
+
+observation_area_ha
+  Description: ODK farmer reports only: area of the boundary the farmer drew for the observation
+  Type:        Numeric
+  Values:      Hectares; NA for MouseAlert and for farmer reports marked with a pin
+  Source:      Calculated from the form's gps_area boundary in clean_data_odk_farmer_obs()
+
+observation_match
+  Description: ODK farmer reports only: how the report was linked to this paddock -- its drawn boundary covers at least 5% of the paddock (overlap), its pin is inside the paddock (point), or otherwise this is the nearest paddock within 150 m (snapped). A boundary gives one row per paddock, a pin one row
+  Type:        Character
+  Values:      overlap, point, snapped; NA for MouseAlert
+  Source:      Derived in clean_data_odk_farmer_obs()
+
 
 ################################################################################
 DATAFRAME: individual_captures (data_traps_individual_log)
@@ -511,7 +523,7 @@ recoverable depending on which marking method (pit tag vs ear mark vs none)
 was used for a given capture.
 
 DATA STRUCTURE:
-  Number of rows: 29075
+  Number of rows: 29081
   Number of columns: 28
 
 VARIABLES (specific to individual_captures; join keys shared with traps

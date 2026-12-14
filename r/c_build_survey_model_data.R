@@ -13,13 +13,14 @@
 #   paddocks_sf_with_soil_type the pipeline's own paddocks_sf_with_soil_type
 #                               target -- source of static (unchanging)
 #                               paddock attributes
-#   survey_type                "traps" or "rapid"
+#   survey_type                "traps", "rapid" or "observations" (citizen
+#                               observations: MouseAlert and ODK farmer reports)
 #
 # Adds:
 #   obs_weight   a generic observation-reliability weight (traps = 1, rapid =
-#                0.25, matching CLAUDE.md's guidance that less reliable
-#                survey types should be weighted down) -- a starting point,
-#                not a fixed modelling decision
+#                0.25, observations = 0.1, matching CLAUDE.md's guidance that
+#                less reliable survey types should be weighted down) -- a
+#                starting point, not a fixed modelling decision
 #
 # Validates every paddock has the same number of season_year_adj time steps
 # before returning -- a genuinely NA-balanced panel, useful to most
@@ -33,9 +34,9 @@
 # Removed as dead code rather than left computing something nothing reads.)
 
 build_survey_model_data <- function(survey_visit_grid, paddock_season_covs_lagged,
-                                       paddocks_sf_with_soil_type, survey_type = c("traps", "rapid")) {
+                                       paddocks_sf_with_soil_type, survey_type = c("traps", "rapid", "observations")) {
 
-  # Only "traps"/"rapid" accepted -- errors loudly on a typo.
+  # Only "traps"/"rapid"/"observations" accepted -- errors loudly on a typo.
   survey_type <- match.arg(survey_type)
 
   # Static (unchanging) paddock attributes -- drop the geometry column since
@@ -54,7 +55,8 @@ build_survey_model_data <- function(survey_visit_grid, paddock_season_covs_lagge
 
   # traps = fully trusted; rapid = down-weighted, per CLAUDE.md's guidance
   # that structured surveys vary in reliability.
-  obs_weight_value <- switch(survey_type, traps = 1, rapid = 0.25)
+  # observations (citizen reports) lowest: the least reliable of the three.
+  obs_weight_value <- switch(survey_type, traps = 1, rapid = 0.25, observations = 0.1)
 
   # ---- 1. Prep the covariate table for joining ----
   # season_year_adj is an ordered factor on both sides, but built over

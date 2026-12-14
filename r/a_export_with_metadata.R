@@ -248,7 +248,7 @@ get_all_variable_definitions <- function() {
     project = list(
       desc   = "Project under which the survey was conducted -- finer-grained than data_source (e.g. distinguishes the two ms_access databases)",
       type   = "Character",
-      values = "CSIRO_monitoring, CSIRO_ecology, mouse_alert, dpird, walpeup_longterm, roseworthy_longterm, coleambally_longterm, qld_longterm",
+      values = "CSIRO_monitoring, CSIRO_ecology, mouse_alert, GRDC_permit, walpeup_longterm, roseworthy_longterm, coleambally_longterm, qld_longterm",
       source = "Set during data ingestion"
     ),
 
@@ -295,7 +295,7 @@ get_all_variable_definitions <- function() {
       desc   = "ePaddock polygon ID matched to the survey GPS point",
       type   = "Integer",
       values = "Polygon ID from ePaddocks v3 dataset; NA if unmatched",
-      source = "Spatial join in match_surveys_to_paddocks(); hand-drawn paddocks have IDs >= 9000000"
+      source = "Spatial join in match_surveys_to_paddocks(); DAS gap-fill paddocks (Mallee ePaddock gaps) have IDs 8000001-8999999 and hand-drawn paddocks IDs >= 9000000"
     ),
     snap_type = list(
       desc   = "How the survey point was matched to its paddock polygon",
@@ -710,13 +710,13 @@ get_all_variable_definitions <- function() {
 
     # --- MouseAlert / observations-specific ---
     observation_id = list(
-      desc   = "FeralScan/MouseAlert record ID; a comma-separated list if multiple raw submissions were merged into this row (see clean_data_mouse_alert())",
+      desc   = "FeralScan/MouseAlert record ID (a comma-separated list if multiple raw submissions were merged into this row, see clean_data_mouse_alert()), or the ODK submission ID for a farmer report (shared by every paddock row of that report)",
       type   = "Character",
       values = "FeralScan-assigned numeric IDs",
       source = "Field data from FeralScan export"
     ),
     mouse_abundance = list(
-      desc   = "Citizen-reported ordinal mouse abundance category -- the core MouseAlert response variable",
+      desc   = "Citizen-reported ordinal mouse abundance category -- the response variable of both citizen sources (MouseAlert and ODK farmer reports, told apart by data_source)",
       type   = "Ordered factor",
       values = "none < low < medium < high",
       source = "Standardized from FeralScan's verbose MouseAbundance labels in clean_data_mouse_alert()"
@@ -726,6 +726,24 @@ get_all_variable_definitions <- function() {
       type   = "Numeric",
       values = ">= 0; NA if not provided",
       source = "Field data from FeralScan export"
+    ),
+    observation_method = list(
+      desc   = "ODK farmer reports only: how mice were observed (one or more options; not asked when none were seen)",
+      type   = "Character",
+      values = "Space-separated: indirect_signs, crop_damage, direct_obs, other; NA for MouseAlert",
+      source = "Field data from the ODK 'Report Mouse Activity' form"
+    ),
+    observation_area_ha = list(
+      desc   = "ODK farmer reports only: area of the boundary the farmer drew for the observation",
+      type   = "Numeric",
+      values = "Hectares; NA for MouseAlert and for farmer reports marked with a pin",
+      source = "Calculated from the form's gps_area boundary in clean_data_odk_farmer_obs()"
+    ),
+    observation_match = list(
+      desc   = "ODK farmer reports only: how the report was linked to this paddock -- its drawn boundary covers at least 5% of the paddock (overlap), its pin is inside the paddock (point), or otherwise this is the nearest paddock within 150 m (snapped). A boundary gives one row per paddock, a pin one row",
+      type   = "Character",
+      values = "overlap, point, snapped; NA for MouseAlert",
+      source = "Derived in clean_data_odk_farmer_obs()"
     ),
     observer_name = list(
       desc   = "Name of the citizen-science reporter (anonymous for most records)",

@@ -16,8 +16,8 @@
 #
 # Arguments:
 #   survey_visit_grid   one survey type's grid from build_survey_visit_grid()
-#   survey_type         "traps" or "rapid" -- selects which column "highest"
-#                       ranks visits by
+#   survey_type         "traps", "rapid" or "observations" (citizen reports)
+#                       -- selects which column "highest" ranks visits by
 #   mode                "first"   -- keep only each paddock-season's earliest
 #                                    real visit (or its NA placeholder row)
 #                       "highest" -- keep only each paddock-season's visit
@@ -33,7 +33,7 @@
 # Returns survey_visit_grid, with at most one row per paddock x season_year_adj
 # for "first"/"highest" (unchanged row count for "append").
 
-resolve_survey_visits <- function(survey_visit_grid, survey_type = c("traps", "rapid"),
+resolve_survey_visits <- function(survey_visit_grid, survey_type = c("traps", "rapid", "observations"),
                                    mode = c("first", "highest", "append")) {
 
   survey_type <- match.arg(survey_type)
@@ -52,9 +52,11 @@ resolve_survey_visits <- function(survey_visit_grid, survey_type = c("traps", "r
   # for within-session recaptures (traps); burrow_total_count is this
   # pipeline's existing primary rapid-assessment abundance indicator
   # (mirrors metric_ranges' own index_max_result_burrow reference).
+  # observations (citizen reports): the reported abundance category, an ordered factor.
   rank_col <- switch(survey_type,
     traps = "number_unique_individuals_session",
-    rapid = "burrow_total_count"
+    rapid = "burrow_total_count",
+    observations = "mouse_abundance"
   )
 
   survey_visit_grid |>

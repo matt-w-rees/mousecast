@@ -107,7 +107,7 @@ fit_plague_hmm_subprocess <- function(..., max_attempts = 3, n_valid = 1, max_ob
           fixpar_obs <- hmm$obs()$fixpar()$obs
           estimated <- !family_fixed & !(names(obs_coef) %in% names(fixpar_obs)[is.na(fixpar_obs)])
           # Estimated transition coefficients: every hid coeff_fe() row except those fixed by fixpar (NA:
-          # the ruled-out "0" transitions' intercepts).
+          # the ruled-out "0" transitions' intercepts and any fixed_transition_coef).
           hid_coef <- hmm$hid()$coeff_fe()[, 1]
           fixpar_hid <- hmm$hid()$fixpar()$hid
           hid_estimated <- !(names(hid_coef) %in% names(fixpar_hid)[is.na(fixpar_hid)])

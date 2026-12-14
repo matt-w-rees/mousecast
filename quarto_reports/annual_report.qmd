@@ -1,0 +1,459 @@
+---
+title: "Mouse Monitoring and Forecasting"
+subtitle: "Annual report: field data collected since December 2025, and how the forecast is produced"
+format:
+  html:
+    self-contained: true
+    theme: cosmo
+    fig-width: 8
+    fig-asp: 0.6
+  docx:
+    fig-width: 6.5
+    fig-asp: 0.6
+    fig-dpi: 200
+toc: true
+toc-depth: 2
+execute:
+  echo: false
+  warning: false
+  message: false
+editor: source
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(targets)
+library(sf)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(gt)
+
+## Paths work both from the project root (tar_make) and from quarto_reports/ (manual render).
+root_path  <- if (dir.exists("_targets")) "." else ".."
+store_path <- file.path(root_path, "_targets")
+
+## Every cleaned survey (one row per trap-night, rapid assessment or MouseAlert report), before the model's
+## one-survey-per-paddock-per-season collapse; plus map layers.
+tar_load(c(surveys_all, aus_shp, aez), store = store_path)
+
+## Dependency only: the model report saves the rainfall whiplash figure (images/whiplash_zone_slopes.png) when it renders,
+## so this report re-renders after it.
+invisible(tar_read(plague_model_summary_html, store = store_path))
+## Dependency only: the forecast page saves its two maps (mouseforecast.com/email_map.png and chance_map.png) when it
+## renders, so this report re-renders after it.
+invisible(tar_read(forecast_html, store = store_path))
+## Dependency only: the environmental predictor figures are copied from the GPP and covariate reports, so this
+## report re-renders after them.
+invisible(tar_read(gpp_processing_html, store = store_path))
+invisible(tar_read(covariate_summary_html, store = store_path))
+
+## extract_report_figure() copies a figure out of another rendered report, for figures too costly to rebuild here.
+source(file.path(root_path, "r", "e_extract_report_figure.R"))
+
+## The forecast's hindcast against recorded plague years by state, and hindcast_auc() to score it.
+tar_load(plague_hindcast_scores, store = store_path)
+source(file.path(root_path, "r", "e_score_plague_hindcast.R"))
+
+## A gt table as it should appear in each output: live in the html, and as an image in Word (gt's Word tables don't
+## lay out properly there). The image is saved to images/table_<name>.png; gtsave() needs webshot2 and Chrome.
+show_table <- function(tbl, name) {
+  if (knitr::is_html_output()) return(tbl)
+  path <- file.path(root_path, "quarto_reports", "images", paste0("table_", name, ".png"))
+  gt::gtsave(tbl, path, zoom = 2, expand = 10)
+  knitr::include_graphics(path)
+}
+
+## Start of the reporting period.
+report_start <- as.Date("2025-12-01")
+
+## Readable names for each project, in display order; the four historical long-term studies share one name.
+source_labels <- c(
+  csiro_monitoring     = "CSIRO monitoring",
+  csiro_ecology        = "Mouse Ecology project",
+  dpird                = "NSW DPIRD",
+  grdc_permit          = "GRDC ZnP50 permit",
+  walpeup_longterm     = "Historical long-term studies",
+  roseworthy_longterm  = "Historical long-term studies",
+  coleambally_longterm = "Historical long-term studies",
+  qld_longterm         = "Historical long-term studies",
+  mouse_alert          = "MouseAlert community reports"
+)
+source_levels <- unique(unname(source_labels))
+
+## One colour per structured-survey source (historical studies end well before the reporting period).
+source_colours <- c(
+  "CSIRO monitoring"      = "#2F5D8A",
+  "Mouse Ecology project" = "#C99A34",
+  "NSW DPIRD"             = "#3F5B45",
+  "GRDC ZnP50 permit"     = "#7A2626"
+)
+
+## Season order used for every table and figure.
+season_levels <- c("Summer", "Autumn", "Winter", "Spring")
+
+## Source and season labels on every survey; one survey per trap session, rapid assessment or report.
+surveys <- surveys_all |>
+  mutate(
+    source       = factor(source_labels[project], levels = source_levels),
+    season_label = paste(season, year_adj),
+    season_order = year_adj * 10 + match(season, season_levels),
+    # a trap session spans several nights, so it is keyed by its start date; other surveys by their date
+    visit_date   = if_else(data_type == "traps", session_start_date, survey_date)
+  )
+
+## Surveys in the reporting period.
+recent <- filter(surveys, visit_date >= report_start)
+
+## Structured surveys only (MouseAlert reports aren't tied to a monitored site).
+recent_structured <- filter(recent, data_type != "observations")
+
+## Seasons in the reporting period, in time order.
+recent_seasons <- recent_structured |>
+  distinct(season_label, season_order) |>
+  arrange(season_order) |>
+  pull(season_label)
+
+## The first season is flagged in labels when the period starts part-way through it (seasons start in Dec, Mar, Jun, Sep).
+first_season_partial <- if (lubridate::month(report_start) %in% c(12, 3, 6, 9)) NA_character_ else recent_seasons[1]
+season_header <- function(x) if_else(x %in% first_season_partial, paste0(x, " (from ", format(report_start, "%b"), ")"), x)
+
+## Latest survey in the data, for the period's end.
+latest_survey <- max(recent$visit_date, na.rm = TRUE)
+
+## First year of the CSIRO monitoring project, the baseline for year-on-year comparison.
+monitoring_start_year <- 2013
+
+## Structured surveys (rapid assessments plus trapping sessions) and paddocks per survey year (December counts in the
+## following year, so the reporting period is one survey year).
+yearly <- surveys |>
+  filter(data_type != "observations", year_adj >= monitoring_start_year) |>
+  group_by(year_adj) |>
+  summarise(
+    # n_distinct() over two columns counts distinct paddock-date pairs, i.e. visits
+    surveys  = n_distinct(paddock_id, visit_date, data_type),
+    paddocks = n_distinct(paddock_id),
+    .groups  = "drop"
+  )
+
+## The reporting period's survey year, and whether it already has the most surveys and paddocks since monitoring began.
+current_year     <- max(yearly$year_adj)
+current          <- filter(yearly, year_adj == current_year)
+previous_best    <- filter(yearly, year_adj != current_year) |> slice_max(surveys, n = 1, with_ties = FALSE)
+record_surveys   <- current$surveys == max(yearly$surveys)
+record_paddocks  <- current$paddocks == max(yearly$paddocks)
+
+## ODK submissions as exported from ODK Central: rapid assessments entered in the field and entered afterwards from
+## paper ("retrospective"), and live-trap sessions entered from datasheets.
+tar_load(c(raw_data_odk_ra_field, raw_data_odk_ra_office, raw_data_odk_traps), store = store_path)
+
+## This year's structured surveys that arrived through ODK, and when the first ODK survey was done.
+odk_recent      <- filter(recent_structured, data_source == "odk")
+odk_surveys     <- n_distinct(odk_recent$paddock_id, odk_recent$visit_date, odk_recent$data_type)
+odk_share       <- odk_surveys / n_distinct(recent_structured$paddock_id, recent_structured$visit_date, recent_structured$data_type)
+odk_first_month <- format(min(odk_recent$visit_date), "%B %Y")
+
+## Individual chew-card readings entered digitally (one per card, up to 40 per survey), and crop photos attached.
+odk_chewcard_readings <- sum(!is.na(as.matrix(select(raw_data_odk_ra_field, starts_with("chewcard_percent_")))))
+odk_crop_photos       <- sum(!is.na(raw_data_odk_ra_field$crop_picture) & nzchar(raw_data_odk_ra_field$crop_picture))
+```
+
+## Summary
+
+- **Reporting period.** `r format(report_start, "%B %Y")` to `r format(latest_survey, "%e %B %Y")` (the latest survey in the database), covering `r length(recent_seasons)` seasons.
+- **Field data.** `r format(n_distinct(recent_structured$paddock_id), big.mark = ",")` paddocks were surveyed across `r n_distinct(recent_structured$ae_zone)` agro-ecological zones, with `r format(nrow(distinct(filter(recent_structured, data_type == "rapid"), paddock_id, visit_date)), big.mark = ",")` rapid assessments (active burrow counts and chew cards) and `r nrow(distinct(filter(recent_structured, data_type == "traps"), paddock_id, visit_date))` live-trapping sessions.
+- **Record year.** `r if (record_surveys && record_paddocks) paste0("This is already the largest year of field data since the monitoring project began in ", monitoring_start_year, ": ", format(current$surveys, big.mark = ","), " surveys at ", current$paddocks, " paddocks, against the previous high of ", format(previous_best$surveys, big.mark = ","), " surveys in ", previous_best$year_adj, ".") else paste0(format(current$surveys, big.mark = ","), " surveys at ", current$paddocks, " paddocks so far this year; the most since ", monitoring_start_year, " is ", format(max(yearly$surveys), big.mark = ","), " surveys.")`
+- **Community reports.** `r sum(recent$data_type == "observations")` MouseAlert reports were received from areas covered by structured monitoring.
+- **Forecast.** The data feed a seasonal forecast of mouse numbers, published at [mouseforecast.com](https://mouseforecast.com).
+
+## Digital data collection with ODK
+
+::: {.callout-warning}
+## Draft section, to complete
+Bracketed text marks details still to fill in: why ODK was chosen, how partners were trained and onboarded, where the server is hosted, and what comes next.
+:::
+
+From `r odk_first_month`, mouse surveys moved from paper datasheets and spreadsheets to digital forms built in ODK, an open-source data-collection platform widely used for field surveys. Surveyors fill in the forms on a phone or tablet in the paddock, offline if needed, and submissions are uploaded to an ODK Central server [hosted by ...] once the device is back in range. The forecast pipeline reads the exported submissions directly, so no survey is re-typed between the paddock and the forecast.
+
+In its first season, ODK already carried `r round(100 * odk_share)`% of this year's structured surveys (`r odk_surveys` of them), including `r nrow(raw_data_odk_ra_field)` rapid assessments entered in the field and `r format(odk_chewcard_readings, big.mark = ",")` individual chew-card readings. Three forms are in use:
+
+- **Rapid assessment (in the field):** records the paddock's GPS location from the device, the crop (group, variety and growth stage from fixed lists), ground cover and baiting history, then each burrow transect and chew card in turn. A photo of the crop is attached to every survey (`r odk_crop_photos` so far), and chew cards can be photographed for checking.
+- **Rapid assessment (retrospective):** the same form for surveys recorded on paper, with the survey date and who entered it (`r nrow(raw_data_odk_ra_office)` so far).
+- **Live-trapping:** each trapping session night by night, with every capture's trap position, ID, sex, breeding condition, length and weight, and photos of the paper datasheets (`r nrow(raw_data_odk_traps)` session records so far).
+
+Building the checks into the forms means many errors are caught while the surveyor is still in the paddock rather than found months later:
+
+- required fields and fixed choice lists, so every survey records the same information in the same way;
+- range checks, such as chew-card damage between 0 and 100%, and warnings when fewer transects or cards are recorded than the protocol expects;
+- for live-trapping, warnings for implausible weights or lengths, duplicate trap positions and malformed IDs, with each night's trap success calculated as it is entered;
+- a summary of the survey's totals before it is submitted.
+
+The same forms are used by every program: CSIRO, NSW DPIRD and the grower groups, agronomists and consultants surveying under the GRDC ZnP50 permit [list partner organisations]. Because each records the same fields in the same format, their surveys combine directly into one dataset, and GPS taken in the paddock places each survey in its crop paddock far more reliably than the roadside or farmhouse coordinates of older records. [Training and onboarding: ...] [Next steps: e.g. linking ODK Central directly to the pipeline, or MouseAlert ...]
+
+## Field data collected since `r format(report_start, "%B %Y")`
+
+Mouse numbers are monitored in crop paddocks across the grain-growing regions with two survey methods. Rapid assessments count active burrows along 100 m transects and record how much of each chew card mice have eaten. Live-trapping catches, marks and releases mice over three or more nights, giving a more robust measure of density to calibrate the rapid assessments against. Since `r format(report_start, "%B %Y")`, `r format(n_distinct(recent_structured$paddock_id), big.mark = ",")` paddocks have been surveyed by four programs (@tbl-sources):
+
+- **CSIRO monitoring:** rapid assessments at the long-term monitoring sites, 3–4 times a year, with live-trapping at a few calibration sites.
+- **Mouse Ecology project:** live-trapping for the GRDC / CSIRO Mouse Ecology 2024–2029 project.
+- **NSW DPIRD:** live-trapping and rapid assessments in central and northern NSW.
+- **GRDC ZnP50 permit:** rapid assessments submitted through GRDC under the zinc phosphide (ZnP50) permit.
+
+Surveys arrive through ODK forms, spreadsheets and the Mouse Ecology project's database, and are harmonised into one dataset. Coverage spans `r n_distinct(recent_structured$state)` states (`r paste(sort(unique(recent_structured$state)), collapse = ", ")`; @tbl-sites, @fig-site-map).
+
+### By source
+
+```{r}
+#| label: tbl-sources
+#| tbl-cap: !expr paste0("Surveys since ", format(report_start, "%B %Y"), " by source. Sites are individual crop paddocks; a rapid assessment is one visit's active burrow and chew-card survey, and a trapping session is one visit's live-trapping (usually three or more nights).")
+
+## Per source: paddocks, rapid assessments, trap sessions and trap-nights, AE zones and seasons covered.
+source_summary <- recent_structured |>
+  group_by(source) |>
+  summarise(
+    Sites                 = n_distinct(paddock_id),
+    # n_distinct() over two columns counts distinct paddock-date pairs, i.e. visits
+    `Rapid assessments`   = n_distinct(paddock_id[data_type == "rapid"], visit_date[data_type == "rapid"]),
+    `Trapping sessions`   = n_distinct(paddock_id[data_type == "traps"], visit_date[data_type == "traps"]),
+    `Trap-nights`         = sum(data_type == "traps"),
+    `AE zones`            = n_distinct(ae_zone),
+    Seasons               = n_distinct(season_label),
+    .groups = "drop"
+  )
+
+## Every current structured source, with zeros where a source has no surveys in the period (the historical
+## long-term studies, which end before 2010, are left out).
+current_sources <- setdiff(source_levels, c("Historical long-term studies", "MouseAlert community reports"))
+source_summary |>
+  right_join(tibble(source = factor(current_sources, levels = source_levels)), by = "source") |>
+  arrange(source) |>
+  mutate(across(where(is.numeric), ~ coalesce(.x, 0L))) |>
+  # a total row across all sources (paddocks counted once even if surveyed by several sources)
+  bind_rows(tibble(
+    source                = "All sources",
+    Sites                 = n_distinct(recent_structured$paddock_id),
+    `Rapid assessments`   = with(filter(recent_structured, data_type == "rapid"), n_distinct(paddock_id, visit_date)),
+    `Trapping sessions`   = with(filter(recent_structured, data_type == "traps"), n_distinct(paddock_id, visit_date)),
+    `Trap-nights`         = sum(recent_structured$data_type == "traps"),
+    `AE zones`            = n_distinct(recent_structured$ae_zone),
+    Seasons               = length(recent_seasons)
+  )) |>
+  rename(Source = source) |>
+  gt() |>
+  fmt_number(where(is.numeric), decimals = 0) |>
+  tab_style(style = cell_text(weight = "bold"), locations = cells_body(rows = Source == "All sources")) |>
+  show_table("sources")
+```
+
+### Sites monitored by agro-ecological zone and season
+
+@tbl-sites counts the paddocks surveyed in each GRDC agro-ecological (AE) zone and season, split between the CSIRO monitoring project and the other sources combined (Mouse Ecology project, NSW DPIRD and GRDC ZnP50 permit). A site is counted once per season however many times it was visited.
+
+```{r}
+#| label: tbl-sites
+#| tbl-cap: "Sites (paddocks) monitored in each GRDC agro-ecological zone and season: the first value in each pair is the CSIRO monitoring project, the second the other sources combined. Total counts each paddock once across the whole period. A paddock surveyed by both is counted in both."
+
+## Each survey's group: the monitoring project or any other source.
+grouped <- recent_structured |>
+  mutate(group = if_else(source == "CSIRO monitoring", "monitoring", "other"))
+
+## Paddocks per zone, group and season, plus each zone's total across the period (a paddock surveyed in
+## several seasons counted once), stacked as one long table with "Total" as a final period.
+period_levels <- c(recent_seasons, "Total")
+site_counts <- bind_rows(
+  grouped |> group_by(ae_zone, group, period = season_label) |> summarise(sites = n_distinct(paddock_id), .groups = "drop"),
+  grouped |> group_by(ae_zone, group) |> summarise(sites = n_distinct(paddock_id), .groups = "drop") |> mutate(period = "Total")
+) |>
+  mutate(period = factor(period, levels = period_levels), group = factor(group, levels = c("monitoring", "other")))
+
+## Wide table: two columns per period (monitoring, other), named "<period>__<group>", one row per zone (zone names
+## already carry their states, and several zones cross a state border).
+site_table <- site_counts |>
+  arrange(period, group) |>
+  pivot_wider(id_cols = ae_zone, names_from = c(period, group), values_from = sites, names_sep = "__", names_expand = TRUE) |>
+  arrange(ae_zone)
+
+## Column ids for each period's pair.
+period_cols <- function(period) paste0(period, c("__monitoring", "__other"))
+
+site_gt <- site_table |>
+  gt(rowname_col = "ae_zone") |>
+  # every pair's columns read "Monitoring" and "Other"
+  cols_label(.list = setNames(as.list(rep(c("Monitoring", "Other"), length(period_levels))), unlist(lapply(period_levels, period_cols)))) |>
+  sub_missing(missing_text = "–") |>
+  grand_summary_rows(columns = -ae_zone, fns = list(`All zones` = ~ sum(.x, na.rm = TRUE)), fmt = ~ fmt_number(.x, decimals = 0)) |>
+  tab_style(style = cell_text(weight = "bold"), locations = cells_body(columns = all_of(period_cols("Total")))) |>
+  # a light rule between periods, so each pair reads as one cell
+  tab_style(style = cell_borders(sides = "left", color = "grey80"), locations = cells_body(columns = ends_with("__monitoring"))) |>
+  cols_align("center", columns = -ae_zone)
+
+## One spanner per period, over its pair.
+for (period in period_levels) {
+  site_gt <- tab_spanner(site_gt, label = season_header(period), columns = all_of(period_cols(period)), id = period)
+}
+show_table(site_gt, "sites")
+```
+
+The *All zones* row adds up the zones; since each paddock lies in one zone, its monitoring total matches the CSIRO monitoring row of @tbl-sources.
+
+### Where sites were monitored
+
+```{r}
+#| label: fig-site-map
+#| fig-asp: 0.42
+#| fig-cap: !expr paste0("Paddocks surveyed in each season since ", format(report_start, "%B %Y"), ", coloured by source, over the GRDC agro-ecological zones (grey outlines). A paddock surveyed by more than one source in a season is shown once per source.")
+
+## One point per paddock, source and season, at the paddock's centroid.
+site_points <- recent_structured |>
+  distinct(source, season_label, paddock_id, longitude_paddock, latitude_paddock) |>
+  mutate(season_label = factor(season_header(season_label), levels = season_header(recent_seasons))) |>
+  # sources with the most paddocks drawn first, so smaller sources at the same sites stay visible on top
+  arrange(desc(table(source)[source]))
+
+## The map's extent: every surveyed paddock, with a one-degree margin.
+map_box <- c(xmin = min(site_points$longitude_paddock) - 1, xmax = max(site_points$longitude_paddock) + 1,
+             ymin = min(site_points$latitude_paddock) - 1, ymax = max(site_points$latitude_paddock) + 1)
+
+ggplot() +
+  # state outlines
+  geom_sf(data = aus_shp, fill = "grey97", colour = "grey60", linewidth = 0.2) +
+  # GRDC agro-ecological zones
+  geom_sf(data = aez, fill = NA, colour = "grey60", linewidth = 0.3) +
+  # surveyed paddocks
+  geom_point(data = site_points, aes(longitude_paddock, latitude_paddock, colour = source), size = 1.4, alpha = 0.8) +
+  scale_colour_manual(values = source_colours, name = NULL, drop = TRUE) +
+  coord_sf(xlim = map_box[c("xmin", "xmax")], ylim = map_box[c("ymin", "ymax")]) +
+  facet_wrap(~ season_label) +
+  theme_void() +
+  theme(legend.position = "bottom", strip.text = element_text(face = "bold", margin = margin(b = 4)))
+```
+
+### Compared with previous years
+
+`r if (record_surveys && record_paddocks) paste0("This year is already the largest of any since the monitoring project began in ", monitoring_start_year, " (@fig-yearly), with ", round(100 * (current$surveys / previous_best$surveys - 1)), "% more surveys than the previous high in ", previous_best$year_adj, ", even before the current spring is complete.") else "@fig-yearly compares this year with every year since the monitoring project began."`
+
+```{r}
+#| label: fig-yearly
+#| fig-asp: 0.45
+#| fig-cap: !expr paste0("Structured surveys (rapid assessments and live-trapping sessions) per survey year since the monitoring project began in ", monitoring_start_year, ", with the number of paddocks surveyed above each bar. A survey year runs December to November, so ", current_year, " is this reporting period, still in progress.")
+
+## One bar per survey year, the current year highlighted.
+ggplot(yearly, aes(factor(year_adj), surveys, fill = year_adj == current_year)) +
+  geom_col(width = 0.75) +
+  # paddock count above each bar
+  geom_text(aes(label = paddocks), vjust = -0.5, size = 3, colour = "grey30") +
+  scale_fill_manual(values = c(`FALSE` = "grey70", `TRUE` = "#2F5D8A"), guide = "none") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1)), labels = scales::comma) +
+  labs(x = NULL, y = "Surveys") +
+  theme_minimal() +
+  theme(panel.grid.major.x = element_blank(), panel.grid.minor = element_blank())
+```
+
+### Notes on the data
+
+- Counts come from the cleaned survey records, which keep every visit; the forecast model itself uses one survey per paddock per season.
+- Surveys are included once linked to a crop paddock (ePaddock or hand-drawn boundaries); fence-line surveys and surveys that couldn't be placed in a paddock are excluded, as are exact duplicate entries.
+- Seasons follow the forecast's convention: summer is December to February (December counted in the following year), autumn March to May, winter June to August and spring September to November.
+
+
+## Data pipeline
+
+The forecast is produced by an automated, reproducible pipeline written in R (@fig-pipeline). It brings together `r format(n_distinct(filter(surveys, data_type != "observations")$paddock_id), big.mark = ",")` surveyed paddocks from CSIRO monitoring, the Mouse Ecology project, NSW DPIRD, the GRDC ZnP50 permit and historical long-term studies dating back to `r min(filter(surveys, data_type != "observations")$year_adj, na.rm = TRUE)`, along with MouseAlert community reports. Records from current ODK forms, spreadsheets and older Microsoft Access databases are checked, harmonised to one set of variables, and assigned to individual crop paddocks using ePaddock boundaries. Alongside, the pipeline downloads satellite crop growth (GPP), rainfall, soil moisture and temperature, maps them to a common grid, and summarises them as seasonal averages and departures from each place's normal. Each step re-runs only when its own inputs change, so a new survey or satellite update flows through to a fresh forecast without repeating the rest of the work.
+
+![From data to forecast. Mouse surveys and environmental data are cleaned and combined, then used by the forecast model to predict next season's chance of moderate or high mouse numbers. The predictions become the grower forecast, published to mouseforecast.com via GitHub. Each season's new surveys and growers' MouseAlert reports feed the next forecast.](images/pipeline_diagram.svg){#fig-pipeline width="100%"}
+
+## Environmental predictors
+
+Mouse populations respond to the weather and crop growth that drive their food and shelter, so the forecast is built on a set of environmental predictors, each downloaded, processed and attached to every surveyed paddock and to a 10 km forecast grid. Rainfall and minimum temperature come from SILO, soil moisture from the Bureau of Meteorology's AWRA-L model, soil type from TERN, and crop growth from satellite-derived gross primary productivity (GPP). Each is summarised to fit how it affects mice: seasonal totals and rolling averages over 3 to 30 months, departures from each place's normal (anomalies), and swings from dry to wet.
+
+### Satellite crop growth (GPP)
+
+GPP measures how much carbon plants take up, so it tracks how much food crops and pasture provide for mice. Building a consistent GPP record was a major focus this year. No single satellite product covers the full history needed to train the model, so the record joins four: PML-V2 for 1982–1999, NASA's MODIS from 2000, NASA's VIIRS from 2012, and VIIRS's near-real-time product for the most recent months (@fig-gpp-record). Each product measures GPP differently, so every join was bias-corrected pixel by pixel, scaling one product to match the other over the period they both cover. The result is one continuous, consistent record from 1982 to the present, updated automatically as new composites are published. A finer-scale version, at around 500 m, captures crop cover at each surveyed paddock, which the model uses to account for burrows being harder to see under dense crops.
+
+```{r}
+#| label: fig-gpp-record
+#| fig-cap: "How the continuous GPP record is built: which satellite product supplies it at each point in time (top), and the overlap periods used to bias-correct each join between products (bottom)."
+
+knitr::include_graphics(extract_report_figure(
+  file.path(root_path, "quarto_reports", "gpp_processing.html"),
+  "GPP record is built",
+  file.path(root_path, "quarto_reports", "images", "gpp_record_timeline.png")
+))
+```
+
+### Rainfall whiplash
+
+Plagues tend to follow a sharp swing from dry to wet conditions rather than wet conditions alone (Brown et al. 2026). Rainfall whiplash measures this swing at every grid cell as the rise in long-term (30-month) rainfall, relative to that place's normal, from its lowest point over the previous 12 months. It is the main driver of the step from medium to plague in the forecast model (@fig-whiplash).
+
+### Predictors in the forecast model
+
+@fig-predictors shows every environmental predictor in the current forecast model's transitions (the process model), averaged over the grain-growing areas the forecast covers in each state, against the years plagues were recorded there. The model combines them with soil group, AE zone and whether a zone has just come out of a plague, which don't change from season to season.
+
+```{r}
+#| label: fig-predictors
+#| fig-cap: "Every time-varying environmental predictor in the current forecast model's transitions, averaged over the forecast's prediction region (its grain-growing areas) within each state, with recorded plague years shaded grey. Each is a departure from that place's normal, in standard deviations (minimum temperature as a seasonal anomaly, though the model uses its level); rainfall whiplash is monthly, the others seasonal."
+
+knitr::include_graphics(extract_report_figure(
+  file.path(root_path, "quarto_reports", "covariate_summary.html"),
+  "Every time-varying environmental predictor in the current forecast model",
+  file.path(root_path, "quarto_reports", "images", "model_predictors.png")
+))
+```
+
+## Forecast model
+
+The forecast model is a three-state hidden Markov model (@fig-model). Each paddock is in one of three underlying states each season, low, medium or plague, which surveys see only indirectly: live-trap, burrow and chew-card counts all depend on the state, but also on time of year, crop and region, which the model accounts for as detection effects. Between seasons, paddocks move from low to medium when conditions turn good, from medium to plague after a sharp swing from dry to wet, and back to low as those conditions end. Mapped plague extents from past outbreaks fix the state where it is known, which anchors what "plague" means. Because every driver is an observed condition rather than a weather forecast, the model forecasts one season ahead.
+
+The model's three states are presented to growers as low, moderate and high mouse numbers (as on mouseforecast.com and in @fig-pipeline): *medium* in the model is *moderate* on the forecast, and *plague* is *high*.
+
+![The forecast model. The hidden low / medium / plague state forms a Markov chain across seasons (top): each possible transition has its own covariates, set by that season's conditions. Each season's state generates up to three observation streams (bottom). Most paddock-seasons observe one or two streams, or none; the state is then carried forward by the transitions.](images/model_diagram.svg){#fig-model width="100%"}
+
+The step from medium to plague is driven by rainfall whiplash: a sharp rise in rainfall after a dry spell (@fig-whiplash). The chance a medium population becomes a plague the following season stays low after an ordinary run of seasons and climbs steeply once rainfall swings well above its recent low. Each agro-ecological zone has its own response, pulled towards the shared one, so the same swing carries more risk in some regions than in others.
+
+![Chance a medium (moderate) mouse population becomes a plague (high) the following season, against rainfall whiplash (the rise in 30-month rainfall, as a z-score, from its lowest point over the previous 12 months). One line per agro-ecological zone, with the average across zones in bold; other conditions are held at typical values.](images/whiplash_zone_slopes.png){#fig-whiplash width="100%"}
+
+### How well it forecasts
+
+The model is tested by hindcasting: forecasting each year from `r min(filter(plague_hindcast_scores$state_year, era == "hindcast")$year_adj)` to `r max(filter(plague_hindcast_scores$state_year, era == "hindcast")$year_adj)` as if it were the present, and comparing the forecasts with the plague years each state recorded. Those state plague records are not used to fit the model (its plague anchors come from maps of more recent outbreaks), so they are an independent test. Skill is scored as the chance that a plague year was given a higher forecast than a non-plague year in the same state: 0.5 is no better than guessing, 1 is a perfect ranking. Across the four states, the forecast's warning a year ahead scores `r sprintf("%.2f", filter(plague_hindcast_scores$scores, predictor == "onset_lead", stat == "mean", era == "hindcast")$auc_within)` (@tbl-skill). Western Australia can't yet be tested, as it lacks reliable plague records for that period.
+
+```{r}
+#| label: tbl-skill
+#| tbl-cap: !expr 'paste0("Hindcast skill by state, ", min(filter(plague_hindcast_scores$state_year, era == "hindcast")$year_adj), "–", max(filter(plague_hindcast_scores$state_year, era == "hindcast")$year_adj), ": the chance a recorded plague year was given a higher forecast than a non-plague year (0.5 = guessing, 1 = perfect). Warning a year ahead scores the forecast of a new plague starting the following year; plague in the same year scores how likely the model rated a plague that year.")'
+
+## Each state's plague years and years scored, and its skill at warning a year ahead and at rating the plague year itself.
+plague_hindcast_scores$state_year |>
+  filter(era == "hindcast", !is.na(flag)) |>
+  group_by(State = state) |>
+  summarise(
+    `Plague years`              = sum(flag),
+    `Years tested`              = n(),
+    `Warning a year ahead`      = hindcast_auc(onset_lead_mean[!is.na(onset_lead_mean)], flag[!is.na(onset_lead_mean)]),
+    `Plague in the same year`   = hindcast_auc(occupancy_mean, flag),
+    .groups = "drop"
+  ) |>
+  gt() |>
+  fmt_number(columns = c(`Warning a year ahead`, `Plague in the same year`), decimals = 2) |>
+  show_table("skill")
+```
+
+The model's predictions reach growers through the seasonal forecast at [mouseforecast.com](https://mouseforecast.com), which maps the most likely level of mouse numbers next season and the chance they will be moderate or high (@fig-forecast).
+
+::: {#fig-forecast layout-ncol=1}
+
+![Most likely level of mouse numbers (low, moderate or high), with paler shades where the forecast is less certain.](mouseforecast.com/email_map.png){#fig-forecast-level}
+
+![Chance of moderate or high mouse numbers: red where more likely than not, blue where less likely, white at an even chance.](mouseforecast.com/chance_map.png){#fig-forecast-chance}
+
+How the model's predictions are presented to growers: the two maps of next season's forecast from mouseforecast.com, on a 10 × 10 km grid across the grain-growing regions.
+:::
+
+
+## Future directions
+
+- **Live data feed:** read surveys straight from ODK Central, so new surveys reach the forecast without a manual export.
+- **MouseAlert in the model:** bring community reports into the forecast as a further, lower-weighted observation stream.
+- **Finer detection:** account for the exact date of each survey, and conditions on that date, rather than its season alone.
+- **Wider testing:** extend the hindcast to Western Australia as reliable plague records accumulate there.
+- [Further directions ...]
