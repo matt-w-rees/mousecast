@@ -26,6 +26,9 @@
 #                       subregion, see decisions (7) and (9) below
 #   plague_severities  severities whose mapped extents give plague anchors (e.g. "severe"); NULL
 #                       (default) keeps every severity, see decision (8) below
+#   anchor_paddock_ids optional paddock IDs that can carry map anchors (e.g. paddocks with structured
+#                       surveys); every other paddock stays unanchored, see decision (10) below. NULL
+#                       (default) anchors every paddock
 #
 # Rule, decided directly with the project owner (2026-09) rather than re-derived from first
 # principles (unlike the (a)+(b) rule's own iterative history) -- see chat for the 3 explicit calls
@@ -115,6 +118,12 @@
 #      dropped, r/a_clean_data_mouse_alert.R): both stand. Most of the report counts listed under
 #      (7) were those duplicates, so those drops rest on the surveys; high reports are 57% of the
 #      reports in severe extents, 35% in moderate ones and 20% where no plague was mapped.
+#  10) PADDOCKS WITH CITIZEN REPORTS ONLY (2026-12-14, decided with the project owner): the panel also
+#      holds paddocks known only from citizen reports (MouseAlert, ODK farmer reports), for the plague
+#      HMM's citizen-report stream. They carry no map anchors (anchor_paddock_ids), so their reports
+#      are weighed against the transitions rather than against maps partly drawn from such reports;
+#      and since they are left out of the anchors, they don't change any zone's mapped plague share
+#      (r/e_build_zone_plague_history.R).
 #
 # No multi-season FORWARD persistence/propagation (unlike the old rule's propagate_seasons): the
 # old rule's propagation was anchored to a real, documented signal (yearly_plague_occurrence.csv's
@@ -153,7 +162,7 @@ anchor_plague_state <- function(survey_state_wide, recent_plague_maps, census_st
                                 lookback_seasons = 2, map_season_absence = TRUE,
                                 map_season_scope = c("national", "region"),
                                 drop_summer_maps = FALSE, drop_map_seasons = NULL,
-                                plague_severities = NULL) {
+                                plague_severities = NULL, anchor_paddock_ids = NULL) {
 
   map_season_scope <- match.arg(map_season_scope)
 
@@ -255,6 +264,11 @@ anchor_plague_state <- function(survey_state_wide, recent_plague_maps, census_st
 
   # Decision (8): plague anchors inside extents of other severities alone left unanchored.
   result$plague_state[result$plague_state %in% 2L & !(result$.inside_anchoring %in% TRUE)] <- NA_integer_
+
+  # Decision (10): paddocks outside anchor_paddock_ids left unanchored.
+  if (!is.null(anchor_paddock_ids)) {
+    result$plague_state[!result$paddock_id %in% anchor_paddock_ids] <- NA_integer_
+  }
 
   dplyr::select(result, -.row_id, -quarter, -.in_lookback, -.inside_anchoring)
 }

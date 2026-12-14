@@ -49,6 +49,10 @@ filter_current_state <- function(plague_hmm, hmm_data, current_season_data) {
   # The observation model's parameters for each state at each current survey's own conditions.
   obs_par <- plague_hmm$predict(what = "obspar", newdata = current)
 
+  # Citizen reports are left out: the current state is updated from structured surveys only (reports enter the
+  # model through the fit, from the season after they are made).
+  if ("citizen_obs" %in% names(current)) current$citizen_obs <- NA
+
   # Log likelihood of each row's survey results in each state, over every stream it surveyed
   # (r/e_survey_log_likelihood.R).
   log_lik <- survey_log_likelihood(plague_hmm, current, obs_par)

@@ -800,12 +800,13 @@ hmm_data |>
   summarise(Paddocks = n_distinct(ID), `Paddock-seasons` = n(),
             `Live-trap` = sum(!is.na(trap_count)), `Active burrow` = sum(!is.na(burrow_count)),
             `Chew card` = sum(!is.na(chewcard_count)),
+            `Citizen report` = sum(!is.na(citizen_obs)),
             Plague = sum(state %in% "3"), Medium = sum(state %in% "2"), `Medium or plague` = sum(state %in% "2,3"),
             `Low or medium` = sum(state %in% "1,2"), .groups = "drop") |>
   arrange(desc(Paddocks)) |>
   gt::gt() |>
   gt::fmt_integer(columns = -State) |>
-  gt::tab_spanner(label = "Paddock-seasons surveyed by", columns = c(`Live-trap`, `Active burrow`, `Chew card`)) |>
+  gt::tab_spanner(label = "Paddock-seasons with", columns = c(`Live-trap`, `Active burrow`, `Chew card`, `Citizen report`)) |>
   gt::tab_spanner(label = "Paddock-seasons anchored to", columns = c(Plague, Medium, `Medium or plague`, `Low or medium`)) |>
   gt::tab_options(table.font.size = "0.85em")
 ```
@@ -897,6 +898,52 @@ for (i in seq_len(nrow(stream_info))) {
   cat(knitr::knit_child(text = child, envir = environment(), quiet = TRUE), sep = "\n")
 }
 ```
+
+### Citizen reports
+
+```{r}
+#| label: compute-citizen
+
+## The fitted report distribution in each state: a beta-binomial of 2 trials (score 0 none or low, 1 medium,
+## 2 high), its probability and spread intercept-only, so the same at every row.
+citizen_par <- plague_hmm$par()$obspar[c("citizen_obs.prob", "citizen_obs.sigma"), , 1]
+citizen_pdf <- plague_hmm$obs()$dists()$citizen_obs$pdf()
+## One column per state: the chance of each score.
+citizen_probs <- sapply(seq_along(state_labels), function(k) {
+  citizen_pdf(0:2, size = 2, prob = citizen_par["citizen_obs.prob", k], sigma = citizen_par["citizen_obs.sigma", k])
+})
+## How many times likelier a high report is outside the low state than in it, and a none-or-low report in it.
+high_ratio <- citizen_probs[3, 2] / citizen_probs[3, 1]
+low_ratio  <- citizen_probs[1, 1] / citizen_probs[1, 2]
+## Reports in the model data, and the paddocks with reports but no structured survey.
+n_reports <- sum(!is.na(hmm_data$citizen_obs))
+surveyed_ids <- unique(hmm_data$ID[!is.na(hmm_data$trap_count) | !is.na(hmm_data$burrow_count) | !is.na(hmm_data$chewcard_count)])
+n_report_only_paddocks <- n_distinct(hmm_data$ID[!hmm_data$ID %in% surveyed_ids])
+```
+
+Citizen reports (MouseAlert, and the ODK farmer report form) give a category of mouse abundance, scored 0 for none or low, 1 for medium and 2 for high. The model data holds `r format(n_reports, big.mark = ",")` of them, mostly from `r format(n_report_only_paddocks, big.mark = ",")` paddocks with no structured survey. These paddocks carry no map anchors, so their reports are weighed against the transitions alone. The score is a beta-binomial of 2 trials whose probability and spread are shared by the medium and plague states: a high report means elevated local numbers, so it can rule the low state out but can't point to plague.
+
+The submodel as specified in `_targets.R` (`hmm_observation_model`):
+
+```{r}
+#| results: asis
+
+cat(code_block(spec_code("citizen_obs", hmm_observation_model$citizen_obs)), sep = "\n")
+```
+
+```{r}
+#| label: tbl-citizen
+
+## Each state's chance of each report.
+tibble::tibble(State = factor(state_labels, levels = state_labels),
+               `None or low` = pct(citizen_probs[1, ]), Medium = pct(citizen_probs[2, ]), High = pct(citizen_probs[3, ])) |>
+  gt::gt() |>
+  gt::tab_options(table.font.size = "0.85em") |>
+  gt::tab_header(title = "Chance of each citizen report in each state")
+```
+
+A high report is `r round(high_ratio, 1)` times likelier outside the low state than in it, and a none-or-low report `r round(low_ratio, 1)` times likelier in the low state. Reports inform the fit only: the current-season update of surveyed paddocks uses structured surveys alone.
+
 
 ## Transition submodels
 

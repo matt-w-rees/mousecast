@@ -43,6 +43,9 @@
 # Not an exhaustive statistic battery -- a deliberately small, interpretable set aimed at the
 # already-known problem, not a fishing expedition.
 #
+# The pipeline runs 30 simulations (_targets.R): once the citizen-report paddocks doubled the model
+# data (2026-12-14), 100 took 42 minutes in a fresh worker; 30 still give a usable 95% range.
+#
 # nsims defaults to 100 (not hmmTMB's own default of 100 too, coincidentally, but chosen
 # independently). Timing this honestly took two attempts, not one, both worth keeping on record:
 # an interactive R session (plague_hmm already loaded, hmmTMB's own compiled machinery already

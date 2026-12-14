@@ -238,8 +238,8 @@ trap_subregion_of <- function(data, min_rows = 10) {
 #                          last year) by zone and season; 0 for a zone-season without a history row.
 #
 # Returns one row per paddock x season_year_adj, sorted by ID then season,
-# with ID/state/trap_count/burrow_count/chewcard_count (and citizen_obs, when the
-# panel carries the citizen-observation stream) plus every covariate
+# with ID/state/trap_count/burrow_count/chewcard_count (and citizen_obs, the report
+# score 0/1/2, when the panel carries the citizen-observation stream) plus every covariate
 # column carried through unchanged, plus crop_group_det/crop_stage_det/
 # soil_type_det, plus crop_group_trap_det/crop_stage_trap_det from the trap survey
 # (detection-covariate factors, missing crop as "not recorded").
@@ -462,13 +462,21 @@ build_hmm_data <- function(plague_state_anchors, state_filter = NULL, covariates
   hmm_data$trap_subregion <- trap_subregion_of(hmm_data)
 
   # Citizen-observation stream, when the panel carries it (build_survey_state_wide()'s optional third
-  # input): the reported abundance category as 1 = none or low, 2 = medium, 3 = high -- the integer
-  # coding hmmTMB's categorical family needs. None and low are merged for both sources (MouseAlert and
-  # ODK farmer reports): either way mice were scarce, and "none" from a casual look isn't evidence of
-  # absence the way an empty trap session is. NA where the paddock-season has no report.
+  # input): the reported abundance as a score of 0 = none or low, 1 = medium, 2 = high -- successes out
+  # of 2 trials, for the stream's beta-binomial family (r/e_fit_plague_hmm.R's header). None and low are
+  # merged for both sources (MouseAlert and ODK farmer reports): either way mice were scarce, and "none"
+  # from a casual look isn't evidence of absence the way an empty trap session is. NA where the
+  # paddock-season has no report.
   if ("mouse_abundance" %in% names(hmm_data)) {
-    hmm_data$citizen_obs <- unname(c(none = 1L, low = 1L, medium = 2L, high = 3L)[as.character(hmm_data$mouse_abundance)])
+    hmm_data$citizen_obs <- unname(c(none = 0L, low = 0L, medium = 1L, high = 2L)[as.character(hmm_data$mouse_abundance)])
   }
+
+  # soil_type_det is a burrow-detection term only. Paddocks known only from citizen reports bring soil
+  # orders with no burrow survey at all, whose coefficients can't be estimated (fit_plague_hmm() refuses
+  # to fit); those rows never enter the burrow likelihood, so they take the reference level, which
+  # changes nothing they contribute.
+  burrow_soils <- unique(as.character(hmm_data$soil_type_det[!is.na(hmm_data$burrow_count)]))
+  levels(hmm_data$soil_type_det)[!levels(hmm_data$soil_type_det) %in% burrow_soils] <- levels(hmm_data$soil_type_det)[1]
 
   # Detection covariates read at the survey's own month (r/e_attach_survey_month_covs.R).
   if (!is.null(survey_month_rasters)) hmm_data <- attach_survey_month_covs(hmm_data, survey_month_rasters)

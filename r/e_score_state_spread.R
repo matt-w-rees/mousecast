@@ -33,9 +33,13 @@ score_state_spread <- function(plague_hmm, hmm_data, plague_hindcast, bandwidths
   n_states <- plague_hmm$hid()$nstates()
   conditions_cols <- paste0("next_", seq_len(n_states))
 
+  # Survey streams only: citizen reports (citizen_obs) are left out, so the spread, like the current state it
+  # is applied to (r/e_filter_current_state.R), rests on structured surveys alone.
+  stream_cols <- setdiff(names(plague_hmm$obs()$dists()), "citizen_obs")
+  if ("citizen_obs" %in% names(hmm_data)) hmm_data$citizen_obs <- NA
+
   # Every surveyed paddock-season, with its survey log likelihood in each state.
   log_lik <- survey_log_likelihood(plague_hmm, hmm_data, plague_hmm$obs()$par(t = "all"))
-  stream_cols <- names(plague_hmm$obs()$dists())
   surveyed <- which(rowSums(!is.na(as.data.frame(hmm_data)[stream_cols])) > 0)
   paddocks <- hmm_data[surveyed, c("ID", "season", "year_adj", "aus_state", "ae_zone", "longitude", "latitude")]
   paddocks$log_lik <- log_lik[surveyed, , drop = FALSE]

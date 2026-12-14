@@ -1287,13 +1287,33 @@ observation_fixpar <- function(row_names, data, stream_key, state_specific_terms
 # predictive check and quarto_reports/chewcard_count_exploration.qmd (binomial can't represent chewed
 # cards clustering within a session). Use randomised_pseudores(), not $pseudores(), for any future check.
 #
-# CITIZEN-OBSERVATION STREAM (optional): observation_model$citizen_obs fits hmm_data's citizen_obs column
-# (r/e_build_hmm_data.R: MouseAlert and ODK farmer reports as 1 = none or low, 2 = medium, 3 = high) as a
-# fifth conditionally-independent stream with hmmTMB's categorical family ("cat"). Its parameters are
-# p2 and p3, the probabilities of a medium and a high report (low is the remainder), each with its own
-# value in every hidden state. The family doesn't know the categories are ordered, so check the fitted
-# probabilities rise sensibly from the low to the plague state. No explicit down-weighting: a stream
-# that tracks the state poorly gets similar probabilities in every state and so carries little weight.
+# CITIZEN-REPORT STREAM, ADOPTED (2026-12-14): observation_model$citizen_obs fits hmm_data's citizen_obs
+# column (r/e_build_hmm_data.R: MouseAlert and ODK farmer reports scored 0 = none or low, 1 = medium,
+# 2 = high) as a fifth conditionally-independent stream: a beta-binomial of 2 trials, its probability and
+# overdispersion estimated per state, both tied between medium and plague. The tie encodes the project
+# owner's view that a high report means elevated local numbers, not a plague: a report can say "not low",
+# never "plague", so plague still rests on surveys, map anchors and transitions. Paddocks known only from
+# reports join the model data without map anchors (r/c_anchor_plague_state.R's decision (10)), roughly
+# doubling it. Reports are less reliable than surveys, and the fit weighs them accordingly; there is no
+# separate weight (hmmTMB has no per-observation weights).
+#   Fitted (on the 768 reports in completed seasons, 751 of them in report-only paddocks): a report
+#     is none/low, medium or high with probability 51/34/16% in the low state and 4/22/74% in medium or
+#     plague -- a high report about 4.6 times likelier outside the low state, a none/low report about 13
+#     times likelier in it, a medium report carrying little either way. One-season-ahead skill (pre-2013
+#     era, which has no reports: they act only through the transition coefficients) 0.772 against 0.768
+#     without the stream (NSW .79, QLD .65, SA .83, VIC .84) -- no change; transition coefficients moved
+#     by at most 0.14. The medium state's seasonal range widened slightly (0.024 to 0.033).
+#   Alternatives tested (tmp/citizen_*_test/): categorical, estimated -- skill unchanged, but a high
+#     report came out likelier in the low state than in medium (the family can't keep the categories in
+#     order). Categorical with fixed probabilities on surveyed paddocks only -- identical to the model
+#     without it (17 reports). Binomial of 2 trials, medium and plague tied -- skill 0.775, but reports
+#     became near-decisive (a high report 11 times likelier outside the low state, and a medium report
+#     pointing to the low state), as report-only paddocks have nothing else to contradict them; the
+#     beta-binomial's overdispersion lets reporters seeing the same state disagree.
+#   Kept out on purpose: whether a report was made at all (a season without one is just missing), and a
+#     media-coverage term (it tracks real plagues, so would absorb the stream's plague signal).
+#   A term for ODK farmer reports against MouseAlert, with a prior centred on no difference, is worth
+#     adding once a few seasons of farmer reports are in the fit (they start in Summer 2027).
 #
 # Later transition tests:
 #   Rainfall whiplash's end point on medium -> plague, tested (2026-12-08) and REJECTED. Prompted by the
@@ -1332,7 +1352,7 @@ observation_fixpar <- function(row_names, data, stream_key, state_specific_terms
 #                         observation_fixpar() above for the full rule), and tied_states: per parameter,
 #                         states sharing one intercept (e.g. tied_states = list(prob = c(2, 3))).
 #                         Supported families: nbinom2 (trap/burrow), betabinom, binom or zibinom
-#                         (chew cards; size fixed at 10).
+#                         (chew cards; size fixed at 10), betabinom (citizen_obs; size fixed at 2).
 #   transition_model      two states: list(enter = <terms>, leave = <terms>), the terms for entering plague
 #                         [1, 2] and leaving plague [2, 1]. More states: a named list with one element
 #                         per off-diagonal transition "i>j" (from state i to j), its terms or "0" to rule
@@ -1494,16 +1514,14 @@ fit_plague_hmm <- function(hmm_data, observation_model, transition_model, gam_ar
   par <- c(count_par[intersect(names(count_par), streams)],
            stats::setNames(rep(list(chewcard_par), length(chewcard_streams)), chewcard_streams))
 
-  # Optional citizen-observation stream (see the header): a three-category report, as hmmTMB's
-  # categorical family with p2 = Pr(medium) and p3 = Pr(high) in each state.
+  # Optional citizen-report stream (see the header): the report score as a beta-binomial of 2 trials.
   if ("citizen_obs" %in% streams) {
-    if (observation_model$citizen_obs$family != "cat" || !setequal(param_names(observation_model$citizen_obs), c("p2", "p3"))) {
-      stop("fit_plague_hmm(): citizen_obs must be family \"cat\" with parameters p2 and p3 (three report categories).")
+    if (observation_model$citizen_obs$family != "betabinom" || !setequal(param_names(observation_model$citizen_obs), c("prob", "sigma"))) {
+      stop("fit_plague_hmm(): citizen_obs must be family \"betabinom\" with parameters prob and sigma (a report score of 2 trials).")
     }
-    # Starting values rising with the state: mostly low reports in the low state, mostly high in plague.
-    citizen_start <- list(`2` = list(p2 = c(0.25, 0.3), p3 = c(0.1, 0.6)),
-                          `3` = list(p2 = c(0.25, 0.45, 0.3), p3 = c(0.05, 0.25, 0.6)))[[as.character(n_states)]]
-    par$citizen_obs <- citizen_start
+    # Two trials in every state (fixed by the family); a report probability starting low in the low state
+    # and higher in the others, with moderate overdispersion.
+    par$citizen_obs <- list(size = per_state(2), prob = c(0.3, rep(0.55, n_states - 1)), sigma = per_state(0.5))
   }
 
   # Optional plague-map stream (map_stream = TRUE): hmm_data's plague_map column, 1 inside a mapped

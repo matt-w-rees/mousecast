@@ -1,7 +1,7 @@
 ================================================================================
 METADATA DOCUMENTATION: Mouse Monitoring Data
 ================================================================================
-Generated: 2026-12-11 15:33:07
+Generated: 2026-12-14 13:29:00
 
 ORGANIZATION: CSIRO, Health & Biosecurity, Rodent Management team
 
@@ -456,7 +456,7 @@ structured survey with a fixed method or effort measure. Considered less
 reliable than the traps/rapid datasets and weighted accordingly downstream.
 
 DATA STRUCTURE:
-  Number of rows: 918
+  Number of rows: 911
   Number of columns: 34
 
 UNIQUE VARIABLES (specific to observations dataset):

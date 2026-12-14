@@ -234,8 +234,11 @@ tar_plan(
   # Track the database file for changes 
   tar_file(mouse_alert_file, "raw_data/survey_data/mouse_alert/species_data_Mouse_Sighting_2026-12-11.csv"),
   
-  # clean the MouseAlert data, dropping CSIRO staff reports (our own surveys logged twice) -- see r/a_clean_data_mouse_alert.R
-  data_mouse_alert = clean_data_mouse_alert(mouse_alert_file),
+  # hand-picked town and residential MouseAlert reports to drop
+  tar_file(mouse_alert_excluded_file, "raw_data/survey_data/mouse_alert/excluded_reports.csv"),
+
+  # clean the MouseAlert data, dropping CSIRO staff and listed reports -- see r/a_clean_data_mouse_alert.R
+  data_mouse_alert = clean_data_mouse_alert(mouse_alert_file, excluded_reports_file = mouse_alert_excluded_file),
   
   # restrict MouseAlert to AE zones with structured survey data 
   data_mouse_alert_filtered = filter_mouse_alert_to_structured_zones(data_mouse_alert, data_traps, data_rapid, aez),
@@ -1239,8 +1242,8 @@ tar_plan(
 
 
   # 4) Merge streams and add semi-supervised plague-state anchor --------------------------------------------------------------------------------------------
-  # One row per paddock x season, both survey types' streams side by side.
-  survey_state_wide = build_survey_state_wide(survey_model_data_traps, survey_model_data_rapid),
+  # One row per paddock x season, every survey type's streams side by side, citizen reports included.
+  survey_state_wide = build_survey_state_wide(survey_model_data_traps, survey_model_data_rapid, survey_model_data_observations),
 
   # State x year plague-occurrence source -- no longer anchor_plague_state()'s own input (2026-09, see
   # r/c_anchor_plague_state.R's header), kept as a target since plague_model_summary.qmd still tar_load()s
@@ -1272,12 +1275,14 @@ tar_plan(
   # Summer maps (inferred from adjacent seasons) and the listed state-seasons (build-up or tail, not plague) give no plague anchors -- see r/c_anchor_plague_state.R.
   # Only severe extents give plague anchors; moderate extents are left unanchored -- see r/c_anchor_plague_state.R.
   plague_state_anchors = anchor_plague_state(survey_state_wide, recent_plague_maps,
-    census_start      = "Summer 2013",
-    map_season_scope  = "region",
-    drop_summer_maps  = TRUE,
-    drop_map_seasons  = c("Spring 2021 NSW", "Winter 2020 QLD", "Winter 2020 SA", "Spring 2020 SA", "Winter 2020 NSW",
-                          "Autumn 2021 SA", "Winter 2021 SA", "Spring 2021 SA", "Winter 2026 Kwinana West"),
-    plague_severities = "severe"
+    census_start       = "Summer 2013",
+    map_season_scope   = "region",
+    drop_summer_maps   = TRUE,
+    drop_map_seasons   = c("Spring 2021 NSW", "Winter 2020 QLD", "Winter 2020 SA", "Spring 2020 SA", "Winter 2020 NSW",
+                           "Autumn 2021 SA", "Winter 2021 SA", "Spring 2021 SA", "Winter 2026 Kwinana West"),
+    plague_severities  = "severe",
+    # Paddocks known only from citizen reports carry no map anchors -- see r/c_anchor_plague_state.R.
+    anchor_paddock_ids = structured_paddock_ids
   ),
 
 
@@ -1318,7 +1323,8 @@ tar_plan(
   anchor_trap_low_min_effort = 50,
 
   # Each AE zone's plague history (yearly records and maps), and whether it came out of a plague within the last year -- see r/e_build_zone_plague_history.R.
-  zone_plague_history = build_zone_plague_history(plague_state_anchors, yearly_plague_occurrence),
+  # Surveyed paddocks only: report-only paddocks would add states' plague records to a zone.
+  zone_plague_history = build_zone_plague_history(dplyr::filter(plague_state_anchors, paddock_id %in% structured_paddock_ids), yearly_plague_occurrence),
 
   # Reshapes to hmmTMB's ID/state format, dropping rows missing a transition covariate.
   # Anchors: plague maps, plus the survey-count thresholds above -- see anchors_for_states() in r/e_build_hmm_data.R.
@@ -1407,6 +1413,15 @@ tar_plan(
       sigma  = "1",
       # Cards saturate once mice build up, so medium and plague share one chew rate and spread -- chew cards tell low from elevated.
       tied_states = list(prob = c(2, 3), sigma = c(2, 3))
+    ),
+    # Citizen reports (MouseAlert, ODK farmer reports), scored 0 none/low, 1 medium, 2 high -- see r/e_fit_plague_hmm.R's header.
+    citizen_obs = list(
+      family = "betabinom",
+      prob   = "1",
+      # Spread across reporters seeing the same state.
+      sigma  = "1",
+      # A high report means elevated local numbers, not plague: medium and plague share both.
+      tied_states = list(prob = c(2, 3), sigma = c(2, 3))
     )
   ),
 
@@ -1491,14 +1506,9 @@ tar_plan(
     agree_tol             = 4
   ),
 
-  # Posterior-predictive check (2026-09) -- a genuinely different diagnostic from pseudo-residuals (r/e_fit_plague_hmm.R's own header documents ~18 formula/
-  # family variants tried against that unresolved miscalibration with no fix): simulates 100 replicate datasets from plague_hmm itself (hmmTMB's own HMM$check(),
-  # a purpose-built parametric-bootstrap mechanism) and compares real vs. simulated summary statistics. Supervised model only, matching Pseudo-residuals/
-  # Distribution family review's own scope. A real fresh-worker tar_make() run took 8m50s for this target (confirmed live, 2026-09) -- an interactive-session
-  # timing test looked like ~9s and was misleadingly fast, an artifact of hmmTMB's own machinery already being warm; too slow for a live report render either
-  # way, hence its own cached target. See r/e_check_plague_hmm_fit.R for the full method (including a real NA-matching pitfall found and fixed before this
-  # was usable at all).
-  plague_hmm_ppc = check_plague_hmm_fit(plague_hmm, nsims = 100),
+  # Posterior-predictive check: simulates replicate datasets from plague_hmm and compares their summary statistics with the real data -- see r/e_check_plague_hmm_fit.R.
+  # 30 simulations: with the citizen-report paddocks 100 took 42 min.
+  plague_hmm_ppc = check_plague_hmm_fit(plague_hmm, nsims = 30),
 
   # Randomised pseudo-residuals per stream (hmmTMB's own pseudores() is biased for count data) -- see r/e_randomised_pseudores.R.
   plague_hmm_pseudores = randomised_pseudores(plague_hmm, seed = 1),
@@ -1510,8 +1520,8 @@ tar_plan(
 
   # The fitted AE zones (full polygons, for report maps and zone summaries).
   fit_zones_sf = dplyr::filter(aez, ae_zone %in% unique(hmm_data$ae_zone)),
-  # Prediction region: the fitted zones cut to SA2 cropping land plus 25 km around surveyed paddocks -- see r/e_build_prediction_region.R.
-  prediction_region_sf = build_prediction_region(fit_zones_sf, cropping_regions, dplyr::filter(paddocks_sf_with_soil_type, paddock_id %in% hmm_data$ID)),
+  # Prediction region: the fitted zones cut to SA2 cropping land plus 25 km around surveyed paddocks (not report-only ones) -- see r/e_build_prediction_region.R.
+  prediction_region_sf = build_prediction_region(fit_zones_sf, cropping_regions, dplyr::filter(paddocks_sf_with_soil_type, paddock_id %in% hmm_data$ID, paddock_id %in% structured_paddock_ids)),
 
   # The zone post-plague indicator on the covariate grid, one layer per season -- see r/e_build_post_plague_raster.R.
   tar_terra_rast(post_plague_raster, build_post_plague_raster(zone_plague_history, fit_zones_sf, covariate_grid_template), gdal = covariate_gdal_options),
@@ -1644,7 +1654,7 @@ tar_plan(
   plague_calibration = check_plague_calibration(plague_hmm, hmm_data),
   # Pr(plague next season | not plague now) at the latest season: each cell's medium probability times its entry risk -- see r/e_hindcast_risk_map.R.
   tar_terra_rast(plague_onset_map, hindcast_risk_map(plague_hindcast, rain_whiplash_trough_to_peak)),
-  # How far surveyed paddocks' evidence spreads, by leave-one-out scoring over past seasons -- see r/e_score_state_spread.R.
+  # How far surveyed paddocks' evidence spreads (surveys only, not citizen reports), by leave-one-out scoring over past seasons -- see r/e_score_state_spread.R.
   state_spread_scores = score_state_spread(plague_hmm, hmm_data, plague_hindcast),
   # Survey-informed state map for the season just surveyed: nearby paddocks' survey evidence on top of the grid hindcast -- see r/e_spread_current_state.R.
   current_state_map = spread_current_state(plague_hindcast, current_state,

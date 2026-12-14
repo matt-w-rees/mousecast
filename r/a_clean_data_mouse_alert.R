@@ -13,14 +13,20 @@
 # sharing a paddock and season with one of our surveys are theirs (425 of 433, 2026-12), and FeralScan's own
 # "externally sourced" filter doesn't remove them.
 #
+# Reports listed in excluded_reports_file are dropped too: reports whose comments describe mice in a town or
+# residential area (a house, backyard or carpark) rather than on a farm, picked by hand from those that match a
+# paddock. Most such reports never reach the model anyway, being too far from any paddock.
+#
 # Arguments:
 #   path                  path to the FeralScan CSV export
 #   exclude_email_domain  reports from this email domain (or a subdomain) are dropped (default "csiro.au");
 #                         NULL keeps every report. A report with no email is kept.
+#   excluded_reports_file CSV of report IDs to drop (columns Id, matching the export's Id, and reason);
+#                         NULL drops none
 #
 # Returns one row per report (duplicates merged), in the common survey schema.
 
-clean_data_mouse_alert <- function(path, exclude_email_domain = "csiro.au") {
+clean_data_mouse_alert <- function(path, exclude_email_domain = "csiro.au", excluded_reports_file = NULL) {
 
   # --- 1. Read UTF-16LE file -----------------------------------------------
   raw <- read.csv(path, fileEncoding = "UTF-16LE", check.names = FALSE,
@@ -40,6 +46,13 @@ clean_data_mouse_alert <- function(path, exclude_email_domain = "csiro.au") {
     is_staff <- grepl(domain_pattern, trimws(raw$UserEmail), ignore.case = TRUE)
     message("clean_data_mouse_alert(): dropping ", sum(is_staff), " of ", nrow(raw), " report(s) from ", exclude_email_domain, " email addresses.")
     raw <- raw[!is_staff, ]
+  }
+
+  # Drop the hand-picked town and residential reports (see header), before duplicates are merged into one ID.
+  if (!is.null(excluded_reports_file)) {
+    excluded_ids <- read.csv(excluded_reports_file)$Id
+    message("clean_data_mouse_alert(): dropping ", sum(raw$Id %in% excluded_ids), " listed town or residential report(s).")
+    raw <- raw[!raw$Id %in% excluded_ids, ]
   }
 
   # --- 3. Standardise mouse abundance to a short ordered category ----------
