@@ -361,9 +361,15 @@ p_chance
 
 ## Report mouse activity
 
-Take 30 seconds to report mouse activity on your farm [using this link](https://mouse-forecast.getodk.cloud/f/pSxhfvMR8ElSL70KM52oSPSdeAgbs7x?st=vXkh0bVCMFL8MDb8X0tFALrdFMfq!2CyV3XdJpYz8Y8FsVsyiTpS1pFUYErLYgBP).
+Take 30 seconds to report mouse activity on your farm.
 
 We are primarily seeking observations from within paddocks (not houses or farm sheds), and particularly encourage reporting of low activity – not just observations of high mouse activity. 
+
+<!-- A Bootstrap button (cosmo theme) linking to the ODK Central public form; the PDF shows it as a plain link. -->
+[Open the mouse reporting form ↗](https://mouse-forecast.getodk.cloud/f/pSxhfvMR8ElSL70KM52oSPSdeAgbs7x?st=Ixd$4dcSb!dVrOkPuUmY4k!yenHGARtY1YN79T1i5p7u$WV3Kj$GWrIL3XvO!bTB){.btn .btn-primary .btn-lg role="button"}
+
+<!-- A small grey note under the button saying what clicking it does. -->
+[Opens a short online form in a new tab (works on phone or computer).]{.small .text-muted}
 
 You can also log mouse observations on [MouseAlert](https://feralscan.org.au/mousealert) if you'd prefer. 
 

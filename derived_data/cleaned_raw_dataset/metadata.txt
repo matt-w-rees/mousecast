@@ -1,7 +1,7 @@
 ================================================================================
 METADATA DOCUMENTATION: Mouse Monitoring Data
 ================================================================================
-Generated: 2026-12-14 13:29:00
+Generated: 2026-12-15 13:50:12
 
 ORGANIZATION: CSIRO, Health & Biosecurity, Rodent Management team
 
@@ -329,7 +329,7 @@ Chewcards: oil-soaked paper cards (10x10 cm) are pegged to the ground and checke
 Not conducted when ground cover is too dense to detect burrows or survey safely.
 
 DATA STRUCTURE:
-  Number of rows: 4176
+  Number of rows: 4178
   Number of columns: 92
 
 UNIQUE VARIABLES (specific to rapid dataset):
@@ -456,7 +456,7 @@ structured survey with a fixed method or effort measure. Considered less
 reliable than the traps/rapid datasets and weighted accordingly downstream.
 
 DATA STRUCTURE:
-  Number of rows: 911
+  Number of rows: 2671
   Number of columns: 34
 
 UNIQUE VARIABLES (specific to observations dataset):
